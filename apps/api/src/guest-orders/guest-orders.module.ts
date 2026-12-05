@@ -4,10 +4,20 @@ import { GuestOrdersController } from './guest-orders.controller.js';
 import { GuestOrdersService } from './guest-orders.service.js';
 import { StaffIntakeController } from './staff-intake.controller.js';
 import { StaffIntakeService } from './staff-intake.service.js';
+import { ProcessingController } from './processing.controller.js';
+import { ProcessingService } from './processing.service.js';
 
 @Module({
     imports: [DatabaseModule],
-    controllers: [GuestOrdersController, StaffIntakeController],
-    providers: [GuestOrdersService, StaffIntakeService],
+    controllers: [
+        GuestOrdersController,
+        StaffIntakeController,
+        ProcessingController,
+    ],
+    providers: [
+        GuestOrdersService,
+        StaffIntakeService,
+        ProcessingService,
+    ],
 })
-export class GuestOrdersModule { }  
+export class GuestOrdersModule { }

@@ -42,6 +42,19 @@ function rethrowWriteConflict(error: unknown): never {
     throw error;
 }
 
+function isSupportedProcessingOrder(order: {
+    source: string;
+    guest_stay_id: string | null;
+    is_internal: boolean;
+}): boolean {
+    return (
+        (order.source === 'QR' &&
+            !!order.guest_stay_id &&
+            !order.is_internal) ||
+        (order.source === 'STAFF' && order.is_internal)
+    );
+}
+
 @Injectable()
 export class ProcessingService {
     constructor(private readonly prisma: PrismaService) { }
@@ -70,8 +83,17 @@ export class ProcessingService {
 
         return this.prisma.laundry_order.findMany({
             where: {
-                source: 'QR',
-                guest_stay_id: { not: null },
+                OR: [
+                    {
+                        source: 'QR',
+                        guest_stay_id: { not: null },
+                        is_internal: false,
+                    },
+                    {
+                        source: 'STAFF',
+                        is_internal: true,
+                    },
+                ],
                 status: { in: ['RECEIVED', 'PROCESSING'] },
                 ...(role === 'LAUNDRY_STAFF'
                     ? { processing_staff_id: actor.id }
@@ -139,6 +161,7 @@ export class ProcessingService {
                         select: {
                             id: true,
                             source: true,
+                            is_internal: true,
                             guest_stay_id: true,
                             status: true,
                             processing_staff_id: true,
@@ -146,8 +169,7 @@ export class ProcessingService {
                     });
                     if (
                         !order ||
-                        order.source !== 'QR' ||
-                        !order.guest_stay_id
+                        !isSupportedProcessingOrder(order)
                     ) {
                         throw new NotFoundException('Order not found');
                     }
@@ -220,6 +242,7 @@ export class ProcessingService {
                         select: {
                             id: true,
                             source: true,
+                            is_internal: true,
                             guest_stay_id: true,
                             status: true,
                             intake_staff_id: true,
@@ -233,8 +256,7 @@ export class ProcessingService {
                     });
                     if (
                         !order ||
-                        order.source !== 'QR' ||
-                        !order.guest_stay_id ||
+                        !isSupportedProcessingOrder(order) ||
                         order.processing_staff_id !== actor.id
                     ) {
                         throw new NotFoundException('Assigned order not found');
@@ -283,7 +305,7 @@ export class ProcessingService {
                             actor_staff_id: actor.id,
                             entity_name: 'laundry_order',
                             entity_id: orderId,
-                            action: 'START_GUEST_ORDER_PROCESSING',
+                            action: 'START_ORDER_PROCESSING',
                             details: {},
                         },
                     });
@@ -317,6 +339,7 @@ export class ProcessingService {
                         where: { id: orderId },
                         select: {
                             source: true,
+                            is_internal: true,
                             guest_stay_id: true,
                             status: true,
                             processing_staff_id: true,
@@ -324,8 +347,7 @@ export class ProcessingService {
                     });
                     if (
                         !order ||
-                        order.source !== 'QR' ||
-                        !order.guest_stay_id ||
+                        !isSupportedProcessingOrder(order) ||
                         order.processing_staff_id !== actor.id
                     ) {
                         throw new NotFoundException('Assigned order not found');
