@@ -45,6 +45,23 @@ function hasWriteConflict(error: unknown): boolean {
     );
 }
 
+export function assertWalkInCancelable(
+    order: {
+        status: string;
+        tracking_expires_at: Date | null;
+    },
+    now: Date,
+): void {
+    if (order.tracking_expires_at && order.tracking_expires_at <= now) {
+        throw new UnauthorizedException('Invalid tracking token');
+    }
+    if (order.status !== 'REQUESTED') {
+        throw new ConflictException(
+            'Only a requested order can be cancelled',
+        );
+    }
+}
+
 @Injectable()
 export class WalkInOrdersService {
     constructor(private readonly prisma: PrismaService) { }
@@ -308,5 +325,100 @@ export class WalkInOrdersService {
             completedAt: order.completed_at,
             items: order.order_item,
         };
+    }
+
+    async cancel(input: TrackWalkInOrderInput) {
+        const tokenHash = hashQrToken(input.trackingToken);
+
+        try {
+            return await this.prisma.$transaction(
+                async (tx) => {
+                    const order = await tx.laundry_order.findUnique({
+                        where: { tracking_token_hash: tokenHash },
+                        select: {
+                            id: true,
+                            source: true,
+                            is_internal: true,
+                            guest_stay_id: true,
+                            status: true,
+                            tracking_expires_at: true,
+                            qr_code: { select: { qr_kind: true } },
+                            customer: { select: { customer_type: true } },
+                        },
+                    });
+
+                    if (
+                        !order ||
+                        order.source !== 'QR' ||
+                        order.is_internal ||
+                        order.guest_stay_id ||
+                        order.qr_code?.qr_kind !== 'COUNTER' ||
+                        order.customer?.customer_type !== 'WALK_IN'
+                    ) {
+                        throw new UnauthorizedException('Invalid tracking token');
+                    }
+
+                    assertWalkInCancelable(order, new Date());
+
+                    const updated = await tx.laundry_order.updateMany({
+                        where: {
+                            id: order.id,
+                            tracking_token_hash: tokenHash,
+                            status: 'REQUESTED',
+                        },
+                        data: { status: 'CANCELLED' },
+                    });
+                    if (updated.count !== 1) {
+                        throw new ConflictException('Order changed; retry');
+                    }
+
+                    await tx.order_status_event.create({
+                        data: {
+                            order_id: order.id,
+                            from_status: 'REQUESTED',
+                            to_status: 'CANCELLED',
+                            actor_type: 'CUSTOMER',
+                        },
+                    });
+
+                    const cashiers = await tx.staff_user.findMany({
+                        where: { role: 'CASHIER', is_active: true },
+                        select: { id: true },
+                    });
+                    if (cashiers.length > 0) {
+                        await tx.notification.createMany({
+                            data: cashiers.map((cashier) => ({
+                                order_id: order.id,
+                                event_name: 'WALK_IN_ORDER_CANCELLED',
+                                channel: 'IN_APP',
+                                recipient: cashier.id,
+                                status: 'PENDING',
+                            })),
+                        });
+                    }
+
+                    await tx.audit_event.create({
+                        data: {
+                            actor_staff_id: null,
+                            entity_name: 'laundry_order',
+                            entity_id: order.id,
+                            action: 'CANCEL_WALK_IN_ORDER',
+                            details: {},
+                        },
+                    });
+
+                    return {
+                        orderId: order.id,
+                        status: 'CANCELLED' as const,
+                    };
+                },
+                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+            );
+        } catch (error) {
+            if (hasWriteConflict(error)) {
+                throw new ConflictException('Order changed; retry');
+            }
+            throw error;
+        }
     }
 }

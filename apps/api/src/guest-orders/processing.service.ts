@@ -42,16 +42,23 @@ function rethrowWriteConflict(error: unknown): never {
     throw error;
 }
 
-function isSupportedProcessingOrder(order: {
+export function isSupportedProcessingOrder(order: {
     source: string;
     guest_stay_id: string | null;
     is_internal: boolean;
+    qr_code?: { qr_kind: string } | null;
+    customer?: { customer_type: string } | null;
 }): boolean {
     return (
         (order.source === 'QR' &&
             !!order.guest_stay_id &&
             !order.is_internal) ||
-        (order.source === 'STAFF' && order.is_internal)
+        (order.source === 'STAFF' && order.is_internal) ||
+        (order.source === 'QR' &&
+            !order.guest_stay_id &&
+            !order.is_internal &&
+            order.qr_code?.qr_kind === 'COUNTER' &&
+            order.customer?.customer_type === 'WALK_IN')
     );
 }
 
@@ -92,6 +99,13 @@ export class ProcessingService {
                     {
                         source: 'STAFF',
                         is_internal: true,
+                    },
+                    {
+                        source: 'QR',
+                        guest_stay_id: null,
+                        is_internal: false,
+                        qr_code: { is: { qr_kind: 'COUNTER' } },
+                        customer: { is: { customer_type: 'WALK_IN' } },
                     },
                 ],
                 status: { in: ['RECEIVED', 'PROCESSING'] },
@@ -163,6 +177,8 @@ export class ProcessingService {
                             source: true,
                             is_internal: true,
                             guest_stay_id: true,
+                            qr_code: { select: { qr_kind: true } },
+                            customer: { select: { customer_type: true } },
                             status: true,
                             processing_staff_id: true,
                         },
@@ -244,6 +260,8 @@ export class ProcessingService {
                             source: true,
                             is_internal: true,
                             guest_stay_id: true,
+                            qr_code: { select: { qr_kind: true } },
+                            customer: { select: { customer_type: true } },
                             status: true,
                             intake_staff_id: true,
                             processing_staff_id: true,
@@ -341,6 +359,8 @@ export class ProcessingService {
                             source: true,
                             is_internal: true,
                             guest_stay_id: true,
+                            qr_code: { select: { qr_kind: true } },
+                            customer: { select: { customer_type: true } },
                             status: true,
                             processing_staff_id: true,
                         },

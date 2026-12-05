@@ -88,16 +88,23 @@ function isSerializationConflict(error: unknown): boolean {
     );
 }
 
-function isSupportedIntakeOrder(order: {
+export function isSupportedIntakeOrder(order: {
     source: string;
     guest_stay_id: string | null;
     is_internal: boolean;
+    qr_code?: { qr_kind: string } | null;
+    customer?: { customer_type: string } | null;
 }): boolean {
     return (
         (order.source === 'QR' &&
             !!order.guest_stay_id &&
             !order.is_internal) ||
-        (order.source === 'STAFF' && order.is_internal)
+        (order.source === 'STAFF' && order.is_internal) ||
+        (order.source === 'QR' &&
+            !order.guest_stay_id &&
+            !order.is_internal &&
+            order.qr_code?.qr_kind === 'COUNTER' &&
+            order.customer?.customer_type === 'WALK_IN')
     );
 }
 
@@ -140,6 +147,13 @@ export class StaffIntakeService {
                         source: 'STAFF',
                         is_internal: true,
                     },
+                    {
+                        source: 'QR',
+                        guest_stay_id: null,
+                        is_internal: false,
+                        qr_code: { is: { qr_kind: 'COUNTER' } },
+                        customer: { is: { customer_type: 'WALK_IN' } },
+                    },
                 ],
                 ...(role === 'ROOM_BOY' ? { intake_staff_id: actor.id } : {}),
             },
@@ -177,6 +191,8 @@ export class StaffIntakeService {
                 is_internal: true,
                 guest_stay_id: true,
                 intake_staff_id: true,
+                qr_code: { select: { qr_kind: true } },
+                customer: { select: { customer_type: true } },
                 submitted_at: true,
                 service_tier: {
                     select: { name: true, turnaround_hours: true },
@@ -222,6 +238,8 @@ export class StaffIntakeService {
                             is_internal: true,
                             guest_stay_id: true,
                             intake_staff_id: true,
+                            qr_code: { select: { qr_kind: true } },
+                            customer: { select: { customer_type: true } },
                             service_tier: {
                                 select: { turnaround_hours: true },
                             },
@@ -265,6 +283,13 @@ export class StaffIntakeService {
                                 {
                                     source: 'STAFF',
                                     is_internal: true,
+                                },
+                                {
+                                    source: 'QR',
+                                    guest_stay_id: null,
+                                    is_internal: false,
+                                    qr_code: { is: { qr_kind: 'COUNTER' } },
+                                    customer: { is: { customer_type: 'WALK_IN' } },
                                 },
                             ],
                             ...(role === 'ROOM_BOY'

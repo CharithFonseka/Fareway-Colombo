@@ -31,4 +31,13 @@ export class WalkInOrdersController {
     ) {
         return this.orders.track(input);
     }
+
+    @Post('cancel')
+    @Throttle({ default: { limit: 5, ttl: 60_000 } })
+    cancel(
+        @Body({ schema: trackWalkInOrderSchema })
+        input: TrackWalkInOrderInput,
+    ) {
+        return this.orders.cancel(input);
+    }
 }
