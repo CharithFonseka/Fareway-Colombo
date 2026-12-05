@@ -10,6 +10,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { CatalogModule } from './catalog/catalog.module.js';
 import { HotelModule } from './hotel/hotel.module.js';
 import { GuestOrdersModule } from './guest-orders/guest-orders.module.js';
+import { InternalOrdersModule } from './internal-orders/internal-orders.module.js';
 
 @Module({
   imports: [
@@ -38,6 +39,7 @@ import { GuestOrdersModule } from './guest-orders/guest-orders.module.js';
     CatalogModule,
     HotelModule,
     GuestOrdersModule,
+    InternalOrdersModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

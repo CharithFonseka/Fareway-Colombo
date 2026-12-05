@@ -88,6 +88,19 @@ function isSerializationConflict(error: unknown): boolean {
     );
 }
 
+function isSupportedIntakeOrder(order: {
+    source: string;
+    guest_stay_id: string | null;
+    is_internal: boolean;
+}): boolean {
+    return (
+        (order.source === 'QR' &&
+            !!order.guest_stay_id &&
+            !order.is_internal) ||
+        (order.source === 'STAFF' && order.is_internal)
+    );
+}
+
 @Injectable()
 export class StaffIntakeService {
     constructor(private readonly prisma: PrismaService) { }
@@ -117,8 +130,17 @@ export class StaffIntakeService {
         return this.prisma.laundry_order.findMany({
             where: {
                 status: 'REQUESTED',
-                source: 'QR',
-                guest_stay_id: { not: null },
+                OR: [
+                    {
+                        source: 'QR',
+                        guest_stay_id: { not: null },
+                        is_internal: false,
+                    },
+                    {
+                        source: 'STAFF',
+                        is_internal: true,
+                    },
+                ],
                 ...(role === 'ROOM_BOY' ? { intake_staff_id: actor.id } : {}),
             },
             select: {
@@ -152,6 +174,7 @@ export class StaffIntakeService {
                 order_ref: true,
                 status: true,
                 source: true,
+                is_internal: true,
                 guest_stay_id: true,
                 intake_staff_id: true,
                 submitted_at: true,
@@ -172,8 +195,7 @@ export class StaffIntakeService {
 
         if (
             !order ||
-            order.source !== 'QR' ||
-            !order.guest_stay_id ||
+            !isSupportedIntakeOrder(order) ||
             (role === 'ROOM_BOY' && order.intake_staff_id !== actor.id)
         ) {
             throw new NotFoundException('Order not found');
@@ -197,6 +219,7 @@ export class StaffIntakeService {
                             id: true,
                             status: true,
                             source: true,
+                            is_internal: true,
                             guest_stay_id: true,
                             intake_staff_id: true,
                             service_tier: {
@@ -210,8 +233,7 @@ export class StaffIntakeService {
 
                     if (
                         !order ||
-                        order.source !== 'QR' ||
-                        !order.guest_stay_id ||
+                        !isSupportedIntakeOrder(order) ||
                         (role === 'ROOM_BOY' && order.intake_staff_id !== actor.id)
                     ) {
                         throw new NotFoundException('Order not found');
@@ -234,8 +256,17 @@ export class StaffIntakeService {
                         where: {
                             id: orderId,
                             status: 'REQUESTED',
-                            source: 'QR',
-                            guest_stay_id: { not: null },
+                            OR: [
+                                {
+                                    source: 'QR',
+                                    guest_stay_id: { not: null },
+                                    is_internal: false,
+                                },
+                                {
+                                    source: 'STAFF',
+                                    is_internal: true,
+                                },
+                            ],
                             ...(role === 'ROOM_BOY'
                                 ? { intake_staff_id: actor.id }
                                 : {}),
