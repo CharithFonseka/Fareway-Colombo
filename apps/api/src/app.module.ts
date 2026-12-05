@@ -11,6 +11,7 @@ import { CatalogModule } from './catalog/catalog.module.js';
 import { HotelModule } from './hotel/hotel.module.js';
 import { GuestOrdersModule } from './guest-orders/guest-orders.module.js';
 import { InternalOrdersModule } from './internal-orders/internal-orders.module.js';
+import { WalkInOrdersModule } from './walk-in-orders/walk-in-orders.module.js';
 
 @Module({
   imports: [
@@ -40,6 +41,7 @@ import { InternalOrdersModule } from './internal-orders/internal-orders.module.j
     HotelModule,
     GuestOrdersModule,
     InternalOrdersModule,
+    WalkInOrdersModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
