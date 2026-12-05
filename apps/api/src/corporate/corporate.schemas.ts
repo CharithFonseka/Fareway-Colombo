@@ -6,9 +6,11 @@ const lkr = z.string().regex(
   'Enter an exact LKR amount with at most two decimal places',
 );
 
+export const corporateEmailSchema = z.string().trim().toLowerCase().max(160).email();
+
 export const createCorporateAccountSchema = z.strictObject({
   name: z.string().trim().min(1).max(120),
-  registeredEmail: z.string().trim().toLowerCase().max(160).email(),
+  registeredEmail: corporateEmailSchema,
   billingCycle: z.enum(['DAILY', 'MONTHLY']),
   creditDays: z.number().int().min(0).max(2_147_483_647),
 });

@@ -104,7 +104,11 @@ export function isSupportedIntakeOrder(order: {
             !order.guest_stay_id &&
             !order.is_internal &&
             order.qr_code?.qr_kind === 'COUNTER' &&
-            order.customer?.customer_type === 'WALK_IN')
+            order.customer?.customer_type === 'WALK_IN') ||
+        (order.source === 'STAFF' &&
+            !order.guest_stay_id &&
+            !order.is_internal &&
+            order.customer?.customer_type === 'CORPORATE')
     );
 }
 
@@ -154,13 +158,22 @@ export class StaffIntakeService {
                         qr_code: { is: { qr_kind: 'COUNTER' } },
                         customer: { is: { customer_type: 'WALK_IN' } },
                     },
+                    {
+                        source: 'STAFF',
+                        guest_stay_id: null,
+                        is_internal: false,
+                        customer: { is: { customer_type: 'CORPORATE' } },
+                    },
                 ],
                 ...(role === 'ROOM_BOY' ? { intake_staff_id: actor.id } : {}),
             },
             select: {
                 id: true,
                 order_ref: true,
+                source: true,
+                is_internal: true,
                 guest_stay_id: true,
+                customer: { select: { customer_type: true } },
                 intake_staff_id: true,
                 submitted_at: true,
                 service_tier: {
@@ -290,6 +303,12 @@ export class StaffIntakeService {
                                     is_internal: false,
                                     qr_code: { is: { qr_kind: 'COUNTER' } },
                                     customer: { is: { customer_type: 'WALK_IN' } },
+                                },
+                                {
+                                    source: 'STAFF',
+                                    guest_stay_id: null,
+                                    is_internal: false,
+                                    customer: { is: { customer_type: 'CORPORATE' } },
                                 },
                             ],
                             ...(role === 'ROOM_BOY'

@@ -58,7 +58,11 @@ export function isSupportedProcessingOrder(order: {
             !order.guest_stay_id &&
             !order.is_internal &&
             order.qr_code?.qr_kind === 'COUNTER' &&
-            order.customer?.customer_type === 'WALK_IN')
+            order.customer?.customer_type === 'WALK_IN') ||
+        (order.source === 'STAFF' &&
+            !order.guest_stay_id &&
+            !order.is_internal &&
+            order.customer?.customer_type === 'CORPORATE')
     );
 }
 
@@ -107,6 +111,12 @@ export class ProcessingService {
                         qr_code: { is: { qr_kind: 'COUNTER' } },
                         customer: { is: { customer_type: 'WALK_IN' } },
                     },
+                    {
+                        source: 'STAFF',
+                        guest_stay_id: null,
+                        is_internal: false,
+                        customer: { is: { customer_type: 'CORPORATE' } },
+                    },
                 ],
                 status: { in: ['RECEIVED', 'PROCESSING'] },
                 ...(role === 'LAUNDRY_STAFF'
@@ -116,6 +126,9 @@ export class ProcessingService {
             select: {
                 id: true,
                 order_ref: true,
+                source: true,
+                is_internal: true,
+                customer: { select: { customer_type: true } },
                 status: true,
                 received_at: true,
                 due_at: true,
