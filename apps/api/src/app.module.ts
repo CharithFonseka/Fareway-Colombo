@@ -6,8 +6,9 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
-import { CatalogModule } from './catalog/catalog.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { CatalogModule } from './catalog/catalog.module.js';
+import { HotelModule } from './hotel/hotel.module.js';
 
 @Module({
   imports: [
@@ -34,8 +35,9 @@ import { DatabaseModule } from './database/database.module.js';
     AuthorizationModule.forRoot(),
     AuthModule,
     CatalogModule,
+    HotelModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
-export class AppModule {}
+export class AppModule { }
