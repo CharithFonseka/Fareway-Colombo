@@ -1,11 +1,39 @@
 import { Module } from '@nestjs/common';
+import { AuthenticationModule } from '@nestjs/authentication';
+import { AuthorizationModule } from '@nestjs/authorization';
+import { APP_GUARD } from '@nestjs/core';
+import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
+import { AuthModule } from './auth/auth.module.js';
 import { DatabaseModule } from './database/database.module.js';
 
 @Module({
-  imports: [DatabaseModule],
+  imports: [
+    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 100 }]),
+    DatabaseModule,
+    // Authentication must run before authorization so policies see the user.
+    AuthenticationModule.forRootAsync({
+      useFactory: () => {
+        const key = process.env.JWT_SECRET;
+        if (!key || Buffer.byteLength(key) < 32) {
+          throw new Error('JWT_SECRET must be at least 32 bytes');
+        }
+        return {
+          accessToken: {
+            key,
+            issuer: 'fareway-laundry-api',
+            audience: 'fareway-staff',
+            ttl: '15m',
+          },
+          refreshToken: false as const,
+        };
+      },
+    }),
+    AuthorizationModule.forRoot(),
+    AuthModule,
+  ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}

@@ -26,6 +26,7 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter api exec prisma generate
       - run: pnpm --filter api run lint
       - run: pnpm --filter api run test
       - run: pnpm --filter api run test:e2e
