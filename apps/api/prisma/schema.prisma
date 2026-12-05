@@ -1,0 +1,504 @@
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model audit_event {
+  id             String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  actor_staff_id String?     @db.Uuid
+  entity_name    String      @db.VarChar(60)
+  entity_id      String      @db.Uuid
+  action         String      @db.VarChar(80)
+  details        Json        @default("{}")
+  occurred_at    DateTime    @default(now()) @db.Timestamptz(6)
+  staff_user     staff_user? @relation(fields: [actor_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([entity_name, entity_id, occurred_at], map: "audit_by_entity")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model corporate_account {
+  id               String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customer_id      String       @unique @db.Uuid
+  registered_email String       @db.VarChar(160)
+  billing_cycle    String
+  credit_days      Int          @default(0)
+  is_active        Boolean      @default(true)
+  customer         customer     @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  price_rule       price_rule[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model coupon {
+  id                 String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  code               String              @unique @db.VarChar(40)
+  discount_type      String
+  discount_value     Decimal             @db.Decimal(12, 2)
+  valid_from         DateTime            @db.Timestamptz(6)
+  valid_until        DateTime            @db.Timestamptz(6)
+  is_active          Boolean             @default(true)
+  invoice_adjustment invoice_adjustment?
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model customer {
+  id                   String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customer_type        String
+  name                 String             @db.VarChar(120)
+  mobile               String?            @db.VarChar(20)
+  email                String?            @db.VarChar(160)
+  notification_channel String?
+  created_at           DateTime           @default(now()) @db.Timestamptz(6)
+  is_active            Boolean            @default(true)
+  corporate_account    corporate_account?
+  guest_stay           guest_stay[]
+  invoice              invoice[]
+  laundry_order        laundry_order[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model day_end_close {
+  id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  business_date        DateTime       @unique @db.Date
+  opening_float_lkr    Decimal        @db.Decimal(12, 2)
+  expected_cash_lkr    Decimal        @db.Decimal(12, 2)
+  counted_cash_lkr     Decimal?       @db.Decimal(12, 2)
+  status               String         @default("OPEN")
+  approved_by_staff_id String?        @db.Uuid
+  closed_at            DateTime?      @db.Timestamptz(6)
+  staff_user           staff_user?    @relation(fields: [approved_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  day_end_task         day_end_task[]
+  payment              payment[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model day_end_task {
+  id                    String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  day_end_close_id      String        @db.Uuid
+  task_name             String        @db.VarChar(120)
+  is_complete           Boolean       @default(false)
+  completed_by_staff_id String?       @db.Uuid
+  completed_at          DateTime?     @db.Timestamptz(6)
+  staff_user            staff_user?   @relation(fields: [completed_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  day_end_close         day_end_close @relation(fields: [day_end_close_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([day_end_close_id], map: "day_end_task_by_close")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model folio_posting {
+  id                                                      String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoice_id                                              String      @unique @db.Uuid
+  guest_stay_id                                           String      @db.Uuid
+  method                                                  String
+  status                                                  String
+  amount_lkr                                              Decimal     @db.Decimal(12, 2)
+  external_reference                                      String?     @db.VarChar(100)
+  attempt_count                                           Int         @default(0)
+  last_error                                              String?     @db.VarChar(500)
+  posted_by_staff_id                                      String?     @db.Uuid
+  posted_at                                               DateTime?   @db.Timestamptz(6)
+  invoice_folio_posting_invoice_id_guest_stay_idToinvoice invoice     @relation("folio_posting_invoice_id_guest_stay_idToinvoice", fields: [invoice_id, guest_stay_id], references: [id, guest_stay_id], onDelete: NoAction, onUpdate: NoAction, map: "folio_invoice_stay_fk")
+  guest_stay                                              guest_stay  @relation(fields: [guest_stay_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoice_folio_posting_invoice_idToinvoice               invoice     @relation("folio_posting_invoice_idToinvoice", fields: [invoice_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user                                              staff_user? @relation(fields: [posted_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model guest_stay {
+  id                                                                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  room_id                                                           String          @unique(map: "one_active_stay_per_room", where: raw("(checked_out_at IS NULL)")) @db.Uuid
+  customer_id                                                       String          @db.Uuid
+  access_code_hash                                                  String          @db.VarChar(255)
+  checked_in_at                                                     DateTime        @db.Timestamptz(6)
+  checked_out_at                                                    DateTime?       @db.Timestamptz(6)
+  folio_posting                                                     folio_posting[]
+  customer                                                          customer        @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  room                                                              room            @relation(fields: [room_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoice_invoice_guest_stay_idToguest_stay                         invoice[]       @relation("invoice_guest_stay_idToguest_stay")
+  invoice_invoice_guest_stay_id_customer_idToguest_stay             invoice[]       @relation("invoice_guest_stay_id_customer_idToguest_stay")
+  laundry_order_laundry_order_guest_stay_idToguest_stay             laundry_order?  @relation("laundry_order_guest_stay_idToguest_stay")
+  laundry_order_laundry_order_guest_stay_id_customer_idToguest_stay laundry_order[] @relation("laundry_order_guest_stay_id_customer_idToguest_stay")
+
+  @@unique([id, customer_id], map: "guest_stay_id_customer_unique")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model invoice {
+  id                                                            String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoice_no                                                    String               @unique @db.VarChar(30)
+  customer_id                                                   String               @db.Uuid
+  guest_stay_id                                                 String?              @db.Uuid
+  tax_rate_id                                                   String               @db.Uuid
+  tax_percent                                                   Decimal              @db.Decimal(6, 2)
+  invoice_type                                                  String
+  period_start                                                  DateTime?            @db.Date
+  period_end                                                    DateTime?            @db.Date
+  subtotal_lkr                                                  Decimal              @db.Decimal(12, 2)
+  tax_lkr                                                       Decimal              @db.Decimal(12, 2)
+  total_lkr                                                     Decimal              @db.Decimal(12, 2)
+  status                                                        String
+  approved_by_staff_id                                          String?              @db.Uuid
+  approved_at                                                   DateTime?            @db.Timestamptz(6)
+  issued_at                                                     DateTime             @default(now()) @db.Timestamptz(6)
+  due_at                                                        DateTime?            @db.Timestamptz(6)
+  access_token_hash                                             String?              @unique @db.VarChar(255)
+  access_expires_at                                             DateTime?            @db.Timestamptz(6)
+  folio_posting_folio_posting_invoice_id_guest_stay_idToinvoice folio_posting[]      @relation("folio_posting_invoice_id_guest_stay_idToinvoice")
+  folio_posting_folio_posting_invoice_idToinvoice               folio_posting?       @relation("folio_posting_invoice_idToinvoice")
+  staff_user                                                    staff_user?          @relation(fields: [approved_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  customer                                                      customer             @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  guest_stay_invoice_guest_stay_idToguest_stay                  guest_stay?          @relation("invoice_guest_stay_idToguest_stay", fields: [guest_stay_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  guest_stay_invoice_guest_stay_id_customer_idToguest_stay      guest_stay?          @relation("invoice_guest_stay_id_customer_idToguest_stay", fields: [guest_stay_id, customer_id], references: [id, customer_id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_stay_customer_fk")
+  tax_rate                                                      tax_rate             @relation(fields: [tax_rate_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoice_adjustment                                            invoice_adjustment[]
+  invoice_line                                                  invoice_line[]
+  notification                                                  notification[]
+  payment                                                       payment[]
+
+  @@unique([id, guest_stay_id], map: "invoice_id_stay_unique")
+  @@index([customer_id, issued_at], map: "invoice_by_customer")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model invoice_adjustment {
+  id                     String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoice_id             String     @db.Uuid
+  coupon_id              String?    @unique @db.Uuid
+  adjustment_type        String
+  signed_amount_lkr      Decimal    @db.Decimal(12, 2)
+  reason                 String     @db.VarChar(300)
+  authorized_by_staff_id String     @db.Uuid
+  created_at             DateTime   @default(now()) @db.Timestamptz(6)
+  staff_user             staff_user @relation(fields: [authorized_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  coupon                 coupon?    @relation(fields: [coupon_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoice                invoice    @relation(fields: [invoice_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model invoice_line {
+  id                                                         String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoice_id                                                 String        @db.Uuid
+  order_id                                                   String        @db.Uuid
+  order_item_id                                              String?       @db.Uuid
+  line_type                                                  String
+  description                                                String        @db.VarChar(200)
+  quantity                                                   Int
+  unit_price_lkr                                             Decimal       @db.Decimal(12, 2)
+  source_amount_lkr                                          Decimal       @db.Decimal(12, 2)
+  amount_lkr                                                 Decimal       @db.Decimal(12, 2)
+  invoice                                                    invoice       @relation(fields: [invoice_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  order_item_invoice_line_order_item_id_order_idToorder_item order_item?   @relation("invoice_line_order_item_id_order_idToorder_item", fields: [order_item_id, order_id], references: [id, order_id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_line_item_order_fk")
+  laundry_order                                              laundry_order @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  order_item_invoice_line_order_item_idToorder_item          order_item?   @relation("invoice_line_order_item_idToorder_item", fields: [order_item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([invoice_id], map: "invoice_line_by_invoice")
+  @@index([order_id], map: "invoice_line_by_order")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model item_count_change {
+  id                  String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  order_item_id       String     @db.Uuid
+  old_qty             Int
+  new_qty             Int
+  reason              String     @db.VarChar(300)
+  changed_by_staff_id String     @db.Uuid
+  changed_at          DateTime   @default(now()) @db.Timestamptz(6)
+  staff_user          staff_user @relation(fields: [changed_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  order_item          order_item @relation(fields: [order_item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model item_issue {
+  id                                                     String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  order_item_id                                          String      @db.Uuid
+  issue_type                                             String
+  note                                                   String      @db.VarChar(500)
+  photo_object_key                                       String?     @db.VarChar(500)
+  reported_by_staff_id                                   String      @db.Uuid
+  reported_at                                            DateTime    @default(now()) @db.Timestamptz(6)
+  resolution_note                                        String?     @db.VarChar(500)
+  resolved_by_staff_id                                   String?     @db.Uuid
+  resolved_at                                            DateTime?   @db.Timestamptz(6)
+  order_item                                             order_item  @relation(fields: [order_item_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_item_issue_reported_by_staff_idTostaff_user staff_user  @relation("item_issue_reported_by_staff_idTostaff_user", fields: [reported_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_item_issue_resolved_by_staff_idTostaff_user staff_user? @relation("item_issue_resolved_by_staff_idTostaff_user", fields: [resolved_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([order_item_id], map: "item_issue_by_item")
+}
+
+model item_type {
+  id            String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name          String       @unique @db.VarChar(100)
+  handling_note String?      @db.VarChar(300)
+  is_active     Boolean      @default(true)
+  order_item    order_item[]
+  price_rule    price_rule[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model laundry_order {
+  id                                                                  String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  order_ref                                                           String               @unique @db.VarChar(30)
+  customer_id                                                         String?              @db.Uuid
+  guest_stay_id                                                       String?              @unique(map: "one_unresolved_guest_request", where: raw("((guest_stay_id IS NOT NULL) AND (status = ANY (ARRAY['REQUESTED'::text, 'RECEIVED'::text, 'PROCESSING'::text, 'READY'::text])) AND (duplicate_override_by_staff_id IS NULL))")) @db.Uuid
+  qr_code_id                                                          String?              @db.Uuid
+  service_tier_id                                                     String               @db.Uuid
+  submitted_by_staff_id                                               String?              @db.Uuid
+  intake_staff_id                                                     String?              @db.Uuid
+  processing_staff_id                                                 String?              @db.Uuid
+  source                                                              String
+  is_internal                                                         Boolean              @default(false)
+  status                                                              String               @default("REQUESTED")
+  tracking_token_hash                                                 String               @unique @db.VarChar(255)
+  tracking_expires_at                                                 DateTime?            @db.Timestamptz(6)
+  duplicate_override_by_staff_id                                      String?              @db.Uuid
+  duplicate_override_reason                                           String?              @db.VarChar(300)
+  tier_surcharge_percent                                              Decimal              @db.Decimal(6, 2)
+  submitted_at                                                        DateTime             @default(now()) @db.Timestamptz(6)
+  received_at                                                         DateTime?            @db.Timestamptz(6)
+  due_at                                                              DateTime?            @db.Timestamptz(6)
+  completed_at                                                        DateTime?            @db.Timestamptz(6)
+  invoice_line                                                        invoice_line[]
+  customer                                                            customer?            @relation(fields: [customer_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_laundry_order_duplicate_override_by_staff_idTostaff_user staff_user?          @relation("laundry_order_duplicate_override_by_staff_idTostaff_user", fields: [duplicate_override_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  guest_stay_laundry_order_guest_stay_idToguest_stay                  guest_stay?          @relation("laundry_order_guest_stay_idToguest_stay", fields: [guest_stay_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_laundry_order_intake_staff_idTostaff_user                staff_user?          @relation("laundry_order_intake_staff_idTostaff_user", fields: [intake_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_laundry_order_processing_staff_idTostaff_user            staff_user?          @relation("laundry_order_processing_staff_idTostaff_user", fields: [processing_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  qr_code                                                             qr_code?             @relation(fields: [qr_code_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  service_tier                                                        service_tier         @relation(fields: [service_tier_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_laundry_order_submitted_by_staff_idTostaff_user          staff_user?          @relation("laundry_order_submitted_by_staff_idTostaff_user", fields: [submitted_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  guest_stay_laundry_order_guest_stay_id_customer_idToguest_stay      guest_stay?          @relation("laundry_order_guest_stay_id_customer_idToguest_stay", fields: [guest_stay_id, customer_id], references: [id, customer_id], onDelete: NoAction, onUpdate: NoAction, map: "order_stay_customer_fk")
+  notification                                                        notification[]
+  order_item                                                          order_item[]
+  order_status_event                                                  order_status_event[]
+
+  @@index([status, submitted_at, intake_staff_id], map: "intake_queue")
+  @@index([guest_stay_id], map: "order_by_stay")
+  @@index([status, due_at, processing_staff_id], map: "order_queue")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model notification {
+  id            String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  order_id      String?        @db.Uuid
+  invoice_id    String?        @db.Uuid
+  event_name    String         @db.VarChar(60)
+  channel       String
+  recipient     String         @db.VarChar(160)
+  status        String
+  attempt_count Int            @default(0)
+  last_error    String?        @db.VarChar(500)
+  created_at    DateTime       @default(now()) @db.Timestamptz(6)
+  sent_at       DateTime?      @db.Timestamptz(6)
+  invoice       invoice?       @relation(fields: [invoice_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  laundry_order laundry_order? @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([invoice_id], map: "notification_by_invoice", where: raw("(invoice_id IS NOT NULL)"))
+  @@index([order_id], map: "notification_by_order", where: raw("(order_id IS NOT NULL)"))
+  @@index([status, created_at], map: "notification_retry")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model order_item {
+  id                                                            String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  order_id                                                      String              @db.Uuid
+  item_type_id                                                  String              @db.Uuid
+  service_type_id                                               String              @db.Uuid
+  price_rule_id                                                 String?             @db.Uuid
+  declared_qty                                                  Int
+  verified_qty                                                  Int?
+  unit_price_lkr                                                Decimal             @db.Decimal(12, 2)
+  is_free                                                       Boolean             @default(false)
+  verified_by_staff_id                                          String?             @db.Uuid
+  verified_at                                                   DateTime?           @db.Timestamptz(6)
+  handoff_qty                                                   Int?
+  handoff_checked_by_staff_id                                   String?             @db.Uuid
+  handoff_checked_at                                            DateTime?           @db.Timestamptz(6)
+  invoice_line_invoice_line_order_item_id_order_idToorder_item  invoice_line[]      @relation("invoice_line_order_item_id_order_idToorder_item")
+  invoice_line_invoice_line_order_item_idToorder_item           invoice_line[]      @relation("invoice_line_order_item_idToorder_item")
+  item_count_change                                             item_count_change[]
+  item_issue                                                    item_issue[]
+  staff_user_order_item_handoff_checked_by_staff_idTostaff_user staff_user?         @relation("order_item_handoff_checked_by_staff_idTostaff_user", fields: [handoff_checked_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  item_type                                                     item_type           @relation(fields: [item_type_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  laundry_order                                                 laundry_order       @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  price_rule                                                    price_rule?         @relation(fields: [price_rule_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  service_type                                                  service_type        @relation(fields: [service_type_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_order_item_verified_by_staff_idTostaff_user        staff_user?         @relation("order_item_verified_by_staff_idTostaff_user", fields: [verified_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([id, order_id], map: "order_item_id_order_unique")
+  @@index([order_id], map: "order_item_by_order")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model order_status_event {
+  id                  String        @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  order_id            String        @db.Uuid
+  from_status         String?       @db.VarChar(20)
+  to_status           String        @db.VarChar(20)
+  actor_type          String
+  changed_by_staff_id String?       @db.Uuid
+  reason              String?       @db.VarChar(300)
+  occurred_at         DateTime      @default(now()) @db.Timestamptz(6)
+  staff_user          staff_user?   @relation(fields: [changed_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  laundry_order       laundry_order @relation(fields: [order_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([order_id, occurred_at], map: "order_event_timeline")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model payment {
+  id                   String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  invoice_id           String         @db.Uuid
+  day_end_close_id     String?        @db.Uuid
+  received_by_staff_id String         @db.Uuid
+  method               String
+  status               String
+  amount_lkr           Decimal        @db.Decimal(12, 2)
+  card_last4           String?        @db.Char(4)
+  bank_reference       String?        @db.VarChar(100)
+  business_date        DateTime       @db.Date
+  recorded_at          DateTime       @default(now()) @db.Timestamptz(6)
+  day_end_close        day_end_close? @relation(fields: [day_end_close_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoice              invoice        @relation(fields: [invoice_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user           staff_user     @relation(fields: [received_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([invoice_id, recorded_at], map: "payment_by_invoice")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model price_rule {
+  id                   String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  customer_type        String
+  corporate_account_id String?            @db.Uuid
+  item_type_id         String             @db.Uuid
+  service_type_id      String             @db.Uuid
+  unit_price_lkr       Decimal            @db.Decimal(12, 2)
+  effective_from       DateTime           @db.Timestamptz(6)
+  effective_until      DateTime?          @db.Timestamptz(6)
+  order_item           order_item[]
+  corporate_account    corporate_account? @relation(fields: [corporate_account_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  item_type            item_type          @relation(fields: [item_type_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  service_type         service_type       @relation(fields: [service_type_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([customer_type, corporate_account_id, item_type_id, service_type_id, effective_from(sort: Desc)], map: "price_rule_lookup")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model qr_code {
+  id                  String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  qr_kind             String          @unique(map: "one_active_counter_qr", where: raw("((qr_kind = 'COUNTER'::text) AND (revoked_at IS NULL))"))
+  room_id             String?         @unique(map: "one_active_room_qr", where: raw("((qr_kind = 'ROOM'::text) AND (revoked_at IS NULL))")) @db.Uuid
+  token_hash          String          @unique @db.VarChar(255)
+  created_at          DateTime        @default(now()) @db.Timestamptz(6)
+  revoked_at          DateTime?       @db.Timestamptz(6)
+  created_by_staff_id String          @db.Uuid
+  laundry_order       laundry_order[]
+  staff_user          staff_user      @relation(fields: [created_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  room                room?           @relation(fields: [room_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+model room {
+  id                   String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  room_no              String      @unique @db.VarChar(20)
+  assigned_room_boy_id String?     @db.Uuid
+  is_active            Boolean     @default(true)
+  guest_stay           guest_stay?
+  qr_code              qr_code?
+  staff_user           staff_user? @relation(fields: [assigned_room_boy_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model service_tier {
+  id                String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name              String          @unique @db.VarChar(30)
+  turnaround_hours  Int
+  surcharge_percent Decimal         @default(0) @db.Decimal(6, 2)
+  is_active         Boolean         @default(true)
+  laundry_order     laundry_order[]
+}
+
+model service_type {
+  id         String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name       String       @unique @db.VarChar(80)
+  is_active  Boolean      @default(true)
+  order_item order_item[]
+  price_rule price_rule[]
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model staff_permission_grant {
+  id                                                                String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  staff_user_id                                                     String      @db.Uuid
+  permission_code                                                   String
+  granted_by_staff_id                                               String      @db.Uuid
+  granted_at                                                        DateTime    @default(now()) @db.Timestamptz(6)
+  revoked_by_staff_id                                               String?     @db.Uuid
+  revoked_at                                                        DateTime?   @db.Timestamptz(6)
+  staff_user_staff_permission_grant_granted_by_staff_idTostaff_user staff_user  @relation("staff_permission_grant_granted_by_staff_idTostaff_user", fields: [granted_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_staff_permission_grant_revoked_by_staff_idTostaff_user staff_user? @relation("staff_permission_grant_revoked_by_staff_idTostaff_user", fields: [revoked_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  staff_user_staff_permission_grant_staff_user_idTostaff_user       staff_user  @relation("staff_permission_grant_staff_user_idTostaff_user", fields: [staff_user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([staff_user_id, permission_code], map: "one_active_staff_grant", where: raw("(revoked_at IS NULL)"))
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model staff_user {
+  id                                                                            String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  username                                                                      String                   @unique @db.VarChar(80)
+  display_name                                                                  String                   @db.VarChar(120)
+  password_hash                                                                 String                   @db.VarChar(255)
+  role                                                                          String
+  is_active                                                                     Boolean                  @default(true)
+  created_at                                                                    DateTime                 @default(now()) @db.Timestamptz(6)
+  audit_event                                                                   audit_event[]
+  day_end_close                                                                 day_end_close[]
+  day_end_task                                                                  day_end_task[]
+  folio_posting                                                                 folio_posting[]
+  invoice                                                                       invoice[]
+  invoice_adjustment                                                            invoice_adjustment[]
+  item_count_change                                                             item_count_change[]
+  item_issue_item_issue_reported_by_staff_idTostaff_user                        item_issue[]             @relation("item_issue_reported_by_staff_idTostaff_user")
+  item_issue_item_issue_resolved_by_staff_idTostaff_user                        item_issue[]             @relation("item_issue_resolved_by_staff_idTostaff_user")
+  laundry_order_laundry_order_duplicate_override_by_staff_idTostaff_user        laundry_order[]          @relation("laundry_order_duplicate_override_by_staff_idTostaff_user")
+  laundry_order_laundry_order_intake_staff_idTostaff_user                       laundry_order[]          @relation("laundry_order_intake_staff_idTostaff_user")
+  laundry_order_laundry_order_processing_staff_idTostaff_user                   laundry_order[]          @relation("laundry_order_processing_staff_idTostaff_user")
+  laundry_order_laundry_order_submitted_by_staff_idTostaff_user                 laundry_order[]          @relation("laundry_order_submitted_by_staff_idTostaff_user")
+  order_item_order_item_handoff_checked_by_staff_idTostaff_user                 order_item[]             @relation("order_item_handoff_checked_by_staff_idTostaff_user")
+  order_item_order_item_verified_by_staff_idTostaff_user                        order_item[]             @relation("order_item_verified_by_staff_idTostaff_user")
+  order_status_event                                                            order_status_event[]
+  payment                                                                       payment[]
+  qr_code                                                                       qr_code[]
+  room                                                                          room[]
+  staff_permission_grant_staff_permission_grant_granted_by_staff_idTostaff_user staff_permission_grant[] @relation("staff_permission_grant_granted_by_staff_idTostaff_user")
+  staff_permission_grant_staff_permission_grant_revoked_by_staff_idTostaff_user staff_permission_grant[] @relation("staff_permission_grant_revoked_by_staff_idTostaff_user")
+  staff_permission_grant_staff_permission_grant_staff_user_idTostaff_user       staff_permission_grant[] @relation("staff_permission_grant_staff_user_idTostaff_user")
+  system_setting                                                                system_setting[]
+  tax_rate                                                                      tax_rate[]
+}
+
+model system_setting {
+  setting_key         String     @id @db.VarChar(80)
+  setting_value       String     @db.VarChar(200)
+  updated_by_staff_id String     @db.Uuid
+  updated_at          DateTime   @default(now()) @db.Timestamptz(6)
+  staff_user          staff_user @relation(fields: [updated_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+model tax_rate {
+  id              String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  percent         Decimal    @db.Decimal(6, 2)
+  effective_from  DateTime   @unique @db.Timestamptz(6)
+  set_by_staff_id String     @db.Uuid
+  invoice         invoice[]
+  staff_user      staff_user @relation(fields: [set_by_staff_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+}
