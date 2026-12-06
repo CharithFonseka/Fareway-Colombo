@@ -10,6 +10,7 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
+import { calculateReadyPreview } from '../billing/ready-preview.js';
 import type {
     SubmitWalkInOrderInput,
     TrackWalkInOrderInput,
@@ -289,15 +290,23 @@ export class WalkInOrdersService {
                 due_at: true,
                 completed_at: true,
                 tracking_expires_at: true,
+                tier_surcharge_percent: true,
+                service_tier: {
+                    select: { name: true, turnaround_hours: true },
+                },
                 customer: {
                     select: { customer_type: true },
                 },
                 order_item: {
                     select: {
+                        id: true,
                         item_type_id: true,
                         service_type_id: true,
+                        item_type: { select: { name: true } },
+                        service_type: { select: { name: true } },
                         declared_qty: true,
                         verified_qty: true,
+                        unit_price_lkr: true,
                     },
                 },
             },
@@ -323,7 +332,15 @@ export class WalkInOrdersService {
             receivedAt: order.received_at,
             dueAt: order.due_at,
             completedAt: order.completed_at,
-            items: order.order_item,
+            items: order.order_item.map((item) => ({
+                item_type_id: item.item_type_id,
+                service_type_id: item.service_type_id,
+                declared_qty: item.declared_qty,
+                verified_qty: item.verified_qty,
+            })),
+            ...(order.status === 'READY'
+                ? { pricePreview: calculateReadyPreview(order) }
+                : {}),
         };
     }
 

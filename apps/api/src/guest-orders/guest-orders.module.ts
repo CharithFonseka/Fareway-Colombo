@@ -6,6 +6,8 @@ import { StaffIntakeController } from './staff-intake.controller.js';
 import { StaffIntakeService } from './staff-intake.service.js';
 import { ProcessingController } from './processing.controller.js';
 import { ProcessingService } from './processing.service.js';
+import { PaidReadyController } from './paid-ready.controller.js';
+import { PaidReadyService } from './paid-ready.service.js';
 
 @Module({
     imports: [DatabaseModule],
@@ -13,11 +15,13 @@ import { ProcessingService } from './processing.service.js';
         GuestOrdersController,
         StaffIntakeController,
         ProcessingController,
+        PaidReadyController,
     ],
     providers: [
         GuestOrdersService,
         StaffIntakeService,
         ProcessingService,
+        PaidReadyService,
     ],
 })
 export class GuestOrdersModule { }

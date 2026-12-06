@@ -12,6 +12,7 @@ import { PasswordHasher } from '@nestjs/authentication';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
+import { calculateReadyPreview } from '../billing/ready-preview.js';
 import type {
     GuestAccessInput,
     SubmitGuestOrderInput,
@@ -348,7 +349,7 @@ export class GuestOrdersService {
             throw new UnauthorizedException('Invalid guest access');
         }
 
-        return this.prisma.laundry_order.findMany({
+        const orders = await this.prisma.laundry_order.findMany({
             where: { guest_stay_id: access.stayId },
             select: {
                 id: true,
@@ -358,10 +359,17 @@ export class GuestOrdersService {
                 received_at: true,
                 due_at: true,
                 completed_at: true,
+                tier_surcharge_percent: true,
+                service_tier: {
+                    select: { name: true, turnaround_hours: true },
+                },
                 order_item: {
                     select: {
+                        id: true,
                         item_type_id: true,
                         service_type_id: true,
+                        item_type: { select: { name: true } },
+                        service_type: { select: { name: true } },
                         declared_qty: true,
                         verified_qty: true,
                         unit_price_lkr: true,
@@ -370,6 +378,26 @@ export class GuestOrdersService {
             },
             orderBy: { submitted_at: 'desc' },
         });
+
+        return orders.map((order) => ({
+            id: order.id,
+            order_ref: order.order_ref,
+            status: order.status,
+            submitted_at: order.submitted_at,
+            received_at: order.received_at,
+            due_at: order.due_at,
+            completed_at: order.completed_at,
+            order_item: order.order_item.map((item) => ({
+                item_type_id: item.item_type_id,
+                service_type_id: item.service_type_id,
+                declared_qty: item.declared_qty,
+                verified_qty: item.verified_qty,
+                unit_price_lkr: item.unit_price_lkr,
+            })),
+            ...(order.status === 'READY'
+                ? { pricePreview: calculateReadyPreview(order) }
+                : {}),
+        }));
     }
 
     async cancel(orderId: string, input: GuestAccessInput) {
