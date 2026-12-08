@@ -13,6 +13,7 @@ import { GuestOrdersModule } from './guest-orders/guest-orders.module.js';
 import { InternalOrdersModule } from './internal-orders/internal-orders.module.js';
 import { WalkInOrdersModule } from './walk-in-orders/walk-in-orders.module.js';
 import { CorporateModule } from './corporate/corporate.module.js';
+import { BillingModule } from './billing/billing.module.js';
 
 @Module({
   imports: [
@@ -44,6 +45,7 @@ import { CorporateModule } from './corporate/corporate.module.js';
     InternalOrdersModule,
     WalkInOrdersModule,
     CorporateModule,
+    BillingModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],

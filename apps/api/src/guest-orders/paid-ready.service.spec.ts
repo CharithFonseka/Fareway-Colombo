@@ -40,6 +40,13 @@ function readyOrder() {
 }
 
 describe('paid READY transition', () => {
+    it('accepts a documented return without charge at zero price', () => {
+        const order = readyOrder();
+        order.order_item[0].is_free = true;
+        order.order_item[0].unit_price_lkr = new Prisma.Decimal(0);
+        expect(() => assertPaidReady(order)).not.toThrow();
+    });
+
     it('blocks unresolved issues', () => {
         const order = readyOrder();
         order.order_item[0].item_issue[0].resolved_at = null;

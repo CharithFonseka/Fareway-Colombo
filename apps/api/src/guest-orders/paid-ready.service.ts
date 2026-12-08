@@ -13,6 +13,7 @@ import { isSupportedProcessingOrder } from './processing.service.js';
 type PaidReadyItem = {
     verified_qty: number | null;
     is_free: boolean;
+    unit_price_lkr: Prisma.Decimal;
     item_issue: { resolved_at: Date | null }[];
 };
 
@@ -26,7 +27,9 @@ export function assertPaidReady(order: {
         !order.due_at ||
         order.order_item.length === 0 ||
         order.order_item.some(
-            (item) => item.verified_qty === null || item.is_free,
+            (item) =>
+                item.verified_qty === null ||
+                (item.is_free && !item.unit_price_lkr.isZero()),
         ) ||
         !order.order_item.some((item) => (item.verified_qty ?? 0) > 0)
     ) {
