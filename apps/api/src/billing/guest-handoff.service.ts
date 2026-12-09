@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import {
     ConflictException,
     ForbiddenException,
@@ -9,12 +8,9 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { calculateFinalInvoice } from './final-invoice.js';
+import { newInvoiceNo } from './invoice-number.js';
 import { planPaidHandoff } from './paid-handoff.plan.js';
 import type { PaidHandoffInput } from './paid-handoff.schemas.js';
-
-function newInvoiceNo(): string {
-    return `FWI-${randomBytes(12).toString('hex').toUpperCase()}`;
-}
 
 function rethrowWriteConflict(error: unknown): never {
     if (
