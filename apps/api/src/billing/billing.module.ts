@@ -9,6 +9,8 @@ import {
     CorporateInvoiceController,
 } from './corporate-billing.controller.js';
 import { CorporateBillingService } from './corporate-billing.service.js';
+import { SettlementController } from './settlement.controller.js';
+import { SettlementService } from './settlement.service.js';
 
 @Module({
     imports: [DatabaseModule],
@@ -17,11 +19,13 @@ import { CorporateBillingService } from './corporate-billing.service.js';
         WalkInCollectionController,
         CorporateHandoffController,
         CorporateInvoiceController,
+        SettlementController,
     ],
     providers: [
         GuestHandoffService,
         WalkInCollectionService,
         CorporateBillingService,
+        SettlementService,
     ],
 })
 export class BillingModule { }
