@@ -10,9 +10,13 @@ import type { StaffPrincipal } from '../auth/staff.types.js';
 import type {
   ItemInput,
   PriceRuleInput,
+  ReplacePriceRuleInput,
   ServiceInput,
   TaxRateInput,
   TierInput,
+  UpdateItemInput,
+  UpdateServiceInput,
+  UpdateTierInput,
 } from './catalog.schemas.js';
 
 function hasPrismaCode(error: unknown, code: string): boolean {
@@ -99,6 +103,114 @@ export class CatalogService {
       },
       orderBy: { turnaround_hours: 'asc' },
     });
+  }
+
+  async adminCatalog(actor: StaffPrincipal) {
+    await this.requireAdmin(this.prisma, actor.id);
+
+    const [items, services, tiers] = await Promise.all([
+      this.prisma.item_type.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.service_type.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.service_tier.findMany({ orderBy: { turnaround_hours: 'asc' } }),
+    ]);
+
+    return { items, services, tiers };
+  }
+
+  async updateItem(actor: StaffPrincipal, id: string, input: UpdateItemInput) {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await this.requireAdmin(tx, actor.id);
+          const existing = await tx.item_type.findUnique({ where: { id } });
+          if (!existing) throw new NotFoundException('Item type not found');
+
+          const updated = await tx.item_type.update({
+            where: { id },
+            data: {
+              name: input.name,
+              handling_note: input.handlingNote,
+              is_active: input.isActive,
+            },
+          });
+          await this.audit(tx, actor.id, 'item_type', id, 'UPDATE_ITEM_TYPE');
+          return updated;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      rethrowWriteError(error, 'Item type name already exists');
+    }
+  }
+
+  async updateService(actor: StaffPrincipal, id: string, input: UpdateServiceInput) {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await this.requireAdmin(tx, actor.id);
+          const existing = await tx.service_type.findUnique({ where: { id } });
+          if (!existing) throw new NotFoundException('Service type not found');
+
+          const updated = await tx.service_type.update({
+            where: { id },
+            data: { name: input.name, is_active: input.isActive },
+          });
+          await this.audit(tx, actor.id, 'service_type', id, 'UPDATE_SERVICE_TYPE');
+          return updated;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      rethrowWriteError(error, 'Service type name already exists');
+    }
+  }
+
+  async updateTier(actor: StaffPrincipal, id: string, input: UpdateTierInput) {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await this.requireAdmin(tx, actor.id);
+          const tier = await tx.service_tier.findUnique({ where: { id } });
+          if (!tier) throw new NotFoundException('Service tier not found');
+
+          if (input.surchargePercent !== undefined) {
+            await this.requirePricePermission(tx, actor.id);
+          }
+
+          if (
+            input.turnaroundHours !== undefined &&
+            input.turnaroundHours !== tier.turnaround_hours
+          ) {
+            const existingOrder = await tx.laundry_order.findFirst({
+              where: { service_tier_id: id },
+              select: { id: true },
+            });
+            if (existingOrder) {
+              throw new ConflictException(
+                'Create a replacement tier to preserve existing order turnaround times',
+              );
+            }
+          }
+
+          const updated = await tx.service_tier.update({
+            where: { id },
+            data: {
+              name: input.name,
+              turnaround_hours: input.turnaroundHours,
+              surcharge_percent: input.surchargePercent === undefined
+                ? undefined
+                : new Prisma.Decimal(input.surchargePercent),
+              is_active: input.isActive,
+            },
+          });
+          await this.audit(tx, actor.id, 'service_tier', id, 'UPDATE_SERVICE_TIER');
+          return updated;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      rethrowWriteError(error, 'Service tier name already exists');
+    }
   }
 
   async addItem(actor: StaffPrincipal, input: ItemInput) {
@@ -208,6 +320,88 @@ export class CatalogService {
       );
     } catch (error) {
       rethrowWriteError(error, 'Price rule already exists');
+    }
+  }
+
+  async replacePriceRule(actor: StaffPrincipal, id: string, input: ReplacePriceRuleInput) {
+    try {
+      return await this.prisma.$transaction(
+        async (tx) => {
+          await this.requireAdmin(tx, actor.id);
+          await this.requirePricePermission(tx, actor.id);
+
+          const previous = await tx.price_rule.findUnique({
+            where: { id },
+            include: {
+              item_type: { select: { is_active: true } },
+              service_type: { select: { is_active: true } },
+            },
+          });
+          if (!previous) throw new NotFoundException('Price rule not found');
+          if (!previous.item_type.is_active || !previous.service_type.is_active) {
+            throw new ConflictException('Catalog entry is inactive');
+          }
+
+          const now = new Date();
+          const effectiveFrom = input.effectiveFrom ? new Date(input.effectiveFrom) : now;
+          if (
+            effectiveFrom < now ||
+            effectiveFrom <= previous.effective_from ||
+            (previous.effective_until && effectiveFrom >= previous.effective_until)
+          ) {
+            throw new ConflictException('Invalid price replacement date');
+          }
+
+          const conflict = await tx.price_rule.findFirst({
+            where: {
+              id: { not: previous.id },
+              customer_type: previous.customer_type,
+              corporate_account_id: previous.corporate_account_id,
+              item_type_id: previous.item_type_id,
+              service_type_id: previous.service_type_id,
+              ...(previous.effective_until
+                ? { effective_from: { lt: previous.effective_until } }
+                : {}),
+              OR: [{ effective_until: null }, { effective_until: { gt: effectiveFrom } }],
+            },
+            select: { id: true },
+          });
+          if (conflict) throw new ConflictException('Replacement overlaps another price rule');
+
+          await tx.price_rule.update({
+            where: { id: previous.id },
+            data: { effective_until: effectiveFrom },
+          });
+          const replacement = await tx.price_rule.create({
+            data: {
+              customer_type: previous.customer_type,
+              corporate_account_id: previous.corporate_account_id,
+              item_type_id: previous.item_type_id,
+              service_type_id: previous.service_type_id,
+              unit_price_lkr: new Prisma.Decimal(input.unitPriceLkr),
+              effective_from: effectiveFrom,
+              effective_until: previous.effective_until,
+            },
+          });
+          await tx.audit_event.create({
+            data: {
+              actor_staff_id: actor.id,
+              entity_name: 'price_rule',
+              entity_id: replacement.id,
+              action: 'REPLACE_PRICE_RULE',
+              details: {
+                previousPriceRuleId: previous.id,
+                previousPriceLkr: previous.unit_price_lkr.toFixed(2),
+                newPriceLkr: replacement.unit_price_lkr.toFixed(2),
+              },
+            },
+          });
+          return replacement;
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      );
+    } catch (error) {
+      rethrowWriteError(error, 'Price replacement conflict');
     }
   }
 

@@ -50,3 +50,27 @@ export const taxRateSchema = z.strictObject({
     effectiveFrom: dateTime,
 });
 export type TaxRateInput = z.infer<typeof taxRateSchema>;
+
+export const updateItemSchema = z.strictObject({
+    name: z.string().trim().min(1).max(100).optional(),
+    handlingNote: z.string().trim().max(300).nullable().optional(),
+    isActive: z.boolean().optional(),
+}).refine((input) => Object.keys(input).length > 0, 'Provide at least one change');
+
+export const updateServiceSchema = serviceSchema.partial().extend({
+    isActive: z.boolean().optional(),
+}).refine((input) => Object.keys(input).length > 0, 'Provide at least one change');
+
+export const updateTierSchema = tierSchema.partial().extend({
+    isActive: z.boolean().optional(),
+}).refine((input) => Object.keys(input).length > 0, 'Provide at least one change');
+
+export const replacePriceRuleSchema = z.strictObject({
+    unitPriceLkr: lkr,
+    effectiveFrom: dateTime.optional(),
+});
+
+export type UpdateItemInput = z.infer<typeof updateItemSchema>;
+export type UpdateServiceInput = z.infer<typeof updateServiceSchema>;
+export type UpdateTierInput = z.infer<typeof updateTierSchema>;
+export type ReplacePriceRuleInput = z.infer<typeof replacePriceRuleSchema>;
