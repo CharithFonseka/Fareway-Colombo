@@ -7,6 +7,9 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
+import {
+    queueCustomerOrderNotification,
+} from '../notifications/order-notification.js';
 import type {
     AssignProcessingInput,
     ResolveIssueInput,
@@ -320,6 +323,7 @@ export class ProcessingService {
                             changed_by_staff_id: actor.id,
                         },
                     });
+                    await queueCustomerOrderNotification(tx, orderId, 'PROCESSING');
                     if (order.intake_staff_id) {
                         await tx.notification.create({
                             data: {

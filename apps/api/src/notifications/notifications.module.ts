@@ -5,6 +5,7 @@ import { NotificationsService } from './notifications.service.js';
 import { InvoiceAccessController } from './invoice-access.controller.js';
 import { InvoiceAccessService } from './invoice-access.service.js';
 import { InvoiceEmailService } from './invoice-email.service.js';
+import { OrderMessageService } from './order-message.service.js';
 
 @Module({
     imports: [DatabaseModule],
@@ -16,6 +17,7 @@ import { InvoiceEmailService } from './invoice-email.service.js';
         NotificationsService,
         InvoiceAccessService,
         InvoiceEmailService,
+        OrderMessageService,
     ],
 })
 export class NotificationsModule { }

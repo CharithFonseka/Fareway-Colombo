@@ -7,6 +7,9 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
+import {
+    queueCustomerOrderNotification,
+} from '../notifications/order-notification.js';
 import { colomboBusinessDate } from './business-date.js';
 import { calculateFinalInvoice } from './final-invoice.js';
 import { requireHighValueApproval } from './approval-gate.js';
@@ -233,6 +236,7 @@ export class WalkInCollectionService {
                             changed_by_staff_id: actor.id,
                         },
                     });
+                    await queueCustomerOrderNotification(tx, orderId, 'COLLECTED');
                     if (order.processing_staff_id) {
                         await tx.notification.create({
                             data: {

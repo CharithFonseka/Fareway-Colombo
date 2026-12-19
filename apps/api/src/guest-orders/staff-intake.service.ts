@@ -8,6 +8,9 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
+import {
+    queueCustomerOrderNotification,
+} from '../notifications/order-notification.js';
 import type { VerifyIntakeInput } from './staff-intake.schemas.js';
 
 type ExistingItem = { id: string; declared_qty: number };
@@ -377,6 +380,7 @@ export class StaffIntakeService {
                             changed_by_staff_id: actor.id,
                         },
                     });
+                    await queueCustomerOrderNotification(tx, orderId, 'RECEIVED');
                     await tx.audit_event.create({
                         data: {
                             actor_staff_id: actor.id,
