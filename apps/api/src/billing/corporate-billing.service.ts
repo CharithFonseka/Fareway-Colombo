@@ -509,6 +509,15 @@ export class CorporateBillingService {
                             status: 'PENDING',
                         },
                     });
+                    await tx.notification.create({
+                        data: {
+                            invoice_id: invoice.id,
+                            event_name: 'CORPORATE_INVOICE_EMAIL',
+                            channel: 'EMAIL',
+                            recipient: account.registered_email,
+                            status: 'PENDING',
+                        },
+                    });
                     await tx.audit_event.create({
                         data: {
                             actor_staff_id: actor.id,
