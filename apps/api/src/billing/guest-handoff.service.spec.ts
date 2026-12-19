@@ -51,6 +51,7 @@ describe('guest handoff', () => {
                 updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             },
             tax_rate: { findFirst: vi.fn().mockResolvedValue({ id, percent: new Prisma.Decimal(10) }) },
+            system_setting: { findUnique: vi.fn().mockResolvedValue({ setting_value: '10000.00' }) },
             invoice_line: {
                 findFirst: vi.fn().mockResolvedValue(null),
                 createMany: vi.fn().mockResolvedValue({ count: 2 }),

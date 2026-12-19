@@ -50,6 +50,7 @@ function createDb(closeStatus: 'OPEN' | 'CLOSED' | null = 'OPEN') {
             closeStatus ? { id: actorId, status: closeStatus } : null,
         ) },
         tax_rate: { findFirst: vi.fn().mockResolvedValue({ id: actorId, percent: new Prisma.Decimal(10) }) },
+        system_setting: { findUnique: vi.fn().mockResolvedValue({ setting_value: '10000.00' }) },
         invoice_line: {
             findFirst: vi.fn().mockResolvedValue(null),
             createMany: vi.fn().mockResolvedValue({ count: 2 }),

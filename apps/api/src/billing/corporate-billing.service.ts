@@ -10,6 +10,7 @@ import type { StaffPrincipal } from '../auth/staff.types.js';
 import { colomboBusinessDate } from './business-date.js';
 import { corporateBillingPeriod } from './corporate-billing-period.js';
 import { calculateFinalInvoice } from './final-invoice.js';
+import { requireHighValueApproval } from './approval-gate.js';
 import { newInvoiceNo } from './invoice-number.js';
 import { planPaidHandoff } from './paid-handoff.plan.js';
 import type { PaidHandoffInput } from './paid-handoff.schemas.js';
@@ -360,6 +361,11 @@ export class CorporateBillingService {
                     }
 
                     let subtotal = new Prisma.Decimal(0);
+                    const orderApprovals: {
+                        orderId: string;
+                        approvedByStaffId: string;
+                        approvedAt: Date;
+                    }[] = [];
                     const invoiceLines: {
                         order_id: string;
                         order_item_id: string | null;
@@ -394,6 +400,24 @@ export class CorporateBillingService {
                             order,
                             new Prisma.Decimal(0),
                         );
+                        const withTax = calculateFinalInvoice(
+                            order,
+                            tax.percent,
+                        );
+                        const approval = await requireHighValueApproval(
+                            tx,
+                            order.id,
+                            withTax.totalLkr,
+                            tax.id,
+                        );
+                        if (approval) {
+                            orderApprovals.push({
+                                orderId: order.id,
+                                approvedByStaffId:
+                                    approval.approvedByStaffId,
+                                approvedAt: approval.approvedAt,
+                            });
+                        }
                         subtotal = subtotal.plus(bill.subtotalLkr);
 
                         for (const line of bill.lines) {
@@ -501,6 +525,23 @@ export class CorporateBillingService {
                                         .slice(0, 10),
                                 orderIds: orders.map(
                                     (order) => order.id,
+                                ),
+                                approvedByStaffIds: Array.from(
+                                    new Set(
+                                        orderApprovals.map(
+                                            (entry) =>
+                                                entry.approvedByStaffId,
+                                        ),
+                                    ),
+                                ),
+                                orderApprovals: orderApprovals.map(
+                                    (entry) => ({
+                                        orderId: entry.orderId,
+                                        approvedByStaffId:
+                                            entry.approvedByStaffId,
+                                        approvedAt:
+                                            entry.approvedAt.toISOString(),
+                                    }),
                                 ),
                                 taxRateId: tax.id,
                             },

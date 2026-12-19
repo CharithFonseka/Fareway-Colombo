@@ -8,6 +8,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { calculateFinalInvoice } from './final-invoice.js';
+import { requireHighValueApproval } from './approval-gate.js';
 import { newInvoiceNo } from './invoice-number.js';
 import { planPaidHandoff } from './paid-handoff.plan.js';
 import type { PaidHandoffInput } from './paid-handoff.schemas.js';
@@ -115,6 +116,12 @@ export class GuestHandoffService {
                         throw new ConflictException('Order already has invoice lines');
                     }
                     const calculated = calculateFinalInvoice(order, tax.percent);
+                    const approval = await requireHighValueApproval(
+                        tx,
+                        orderId,
+                        calculated.totalLkr,
+                        tax.id,
+                    );
 
                     const changed = await tx.laundry_order.updateMany({
                         where: {
@@ -161,6 +168,8 @@ export class GuestHandoffService {
                             tax_lkr: calculated.taxLkr,
                             total_lkr: calculated.totalLkr,
                             status: 'ISSUED',
+                            approved_by_staff_id: approval?.approvedByStaffId,
+                            approved_at: approval?.approvedAt,
                             issued_at: completedAt,
                         },
                         select: { id: true, invoice_no: true },

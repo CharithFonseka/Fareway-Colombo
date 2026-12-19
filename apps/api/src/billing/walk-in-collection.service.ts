@@ -9,6 +9,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { colomboBusinessDate } from './business-date.js';
 import { calculateFinalInvoice } from './final-invoice.js';
+import { requireHighValueApproval } from './approval-gate.js';
 import { newInvoiceNo } from './invoice-number.js';
 import { planPaidHandoff } from './paid-handoff.plan.js';
 import type { WalkInCollectionInput } from './walk-in-collection.schemas.js';
@@ -127,6 +128,12 @@ export class WalkInCollectionService {
                         throw new ConflictException('Order already has invoice lines');
                     }
                     const calculated = calculateFinalInvoice(order, tax.percent);
+                    const approval = await requireHighValueApproval(
+                        tx,
+                        orderId,
+                        calculated.totalLkr,
+                        tax.id,
+                    );
                     if (calculated.totalLkr.isZero() && input.payment) {
                         throw new ConflictException('A zero-value order needs no payment');
                     }
@@ -177,6 +184,8 @@ export class WalkInCollectionService {
                             tax_lkr: calculated.taxLkr,
                             total_lkr: calculated.totalLkr,
                             status: 'PAID',
+                            approved_by_staff_id: approval?.approvedByStaffId,
+                            approved_at: approval?.approvedAt,
                             issued_at: completedAt,
                         },
                         select: { id: true, invoice_no: true },

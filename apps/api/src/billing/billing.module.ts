@@ -13,6 +13,8 @@ import { SettlementController } from './settlement.controller.js';
 import { SettlementService } from './settlement.service.js';
 import { DiscountController } from './discount.controller.js';
 import { DiscountService } from './discount.service.js';
+import { ApprovalController } from './approval.controller.js';
+import { ApprovalService } from './approval.service.js';
 
 @Module({
     imports: [DatabaseModule],
@@ -23,6 +25,7 @@ import { DiscountService } from './discount.service.js';
         CorporateInvoiceController,
         SettlementController,
         DiscountController,
+        ApprovalController,
     ],
     providers: [
         GuestHandoffService,
@@ -30,6 +33,7 @@ import { DiscountService } from './discount.service.js';
         CorporateBillingService,
         SettlementService,
         DiscountService,
+        ApprovalService,
     ],
 })
 export class BillingModule { }
