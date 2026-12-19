@@ -12,6 +12,7 @@ import {
     queueCustomerOrderNotification,
 } from '../notifications/order-notification.js';
 import type { VerifyIntakeInput } from './staff-intake.schemas.js';
+import { PhotoStorageService } from '../photos/photo-storage.service.js';
 
 type ExistingItem = { id: string; declared_qty: number };
 
@@ -117,7 +118,10 @@ export function isSupportedIntakeOrder(order: {
 
 @Injectable()
 export class StaffIntakeService {
-    constructor(private readonly prisma: PrismaService) { }
+    constructor(
+        private readonly prisma: PrismaService,
+        private readonly photoStorage: PhotoStorageService,
+    ) {}
 
     private async requireIntakeStaff(
         tx: Prisma.TransactionClient,
@@ -283,6 +287,18 @@ export class StaffIntakeService {
                         receivedAt,
                         order.service_tier.turnaround_hours,
                     );
+
+                    for (const line of plan.lines) {
+                        for (const issue of line.issues) {
+                            if (issue.photoObjectKey) {
+                                await this.photoStorage.assertUploaded(
+                                    orderId,
+                                    line.orderItemId,
+                                    issue.photoObjectKey,
+                                );
+                            }
+                        }
+                    }
 
                     // The conditional update locks the order and rejects a concurrent
                     // cancellation or second intake. Later failures roll back everything.

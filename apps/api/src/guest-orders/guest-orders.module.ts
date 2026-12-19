@@ -8,9 +8,10 @@ import { ProcessingController } from './processing.controller.js';
 import { ProcessingService } from './processing.service.js';
 import { PaidReadyController } from './paid-ready.controller.js';
 import { PaidReadyService } from './paid-ready.service.js';
+import { PhotosModule } from '../photos/photos.module.js';
 
 @Module({
-    imports: [DatabaseModule],
+    imports: [DatabaseModule, PhotosModule],
     controllers: [
         GuestOrdersController,
         StaffIntakeController,
