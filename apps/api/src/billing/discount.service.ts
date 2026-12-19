@@ -12,6 +12,7 @@ import { colomboBusinessDate } from './business-date.js';
 import type {
     CreateCouponInput,
     ApplyDiscountInput,
+    AdjustInvoiceInput,
 } from './discount.schemas.js';
 
 @Injectable()
@@ -45,6 +46,8 @@ export class DiscountService {
         tx: Prisma.TransactionClient,
         actorId: string,
         adminOnly: boolean,
+        permission: 'APPLY_DISCOUNTS' | 'ADJUST_INVOICES' =
+            'APPLY_DISCOUNTS',
     ) {
         const staff = await tx.staff_user.findUnique({
             where: { id: actorId },
@@ -64,7 +67,7 @@ export class DiscountService {
         const grant = await tx.staff_permission_grant.findFirst({
             where: {
                 staff_user_id: actorId,
-                permission_code: 'APPLY_DISCOUNTS',
+                permission_code: permission,
                 revoked_at: null,
             },
             select: { id: true },
@@ -72,7 +75,7 @@ export class DiscountService {
 
         if (!grant) {
             throw new ForbiddenException(
-                'APPLY_DISCOUNTS permission required',
+                `${permission} permission required`,
             );
         }
     }
@@ -339,6 +342,194 @@ export class DiscountService {
                 discountLkr: discount.toFixed(2),
                 payableLkr: newPayable.toFixed(2),
                 outstandingLkr: newOutstanding.toFixed(2),
+                status,
+            };
+        });
+    }
+
+    async adjustInvoice(
+        actor: StaffPrincipal,
+        invoiceId: string,
+        input: AdjustInvoiceInput,
+    ) {
+        return this.transaction(async (tx) => {
+            await this.requirePermission(
+                tx,
+                actor.id,
+                true,
+                'ADJUST_INVOICES',
+            );
+
+            const invoice = await tx.invoice.findUnique({
+                where: { id: invoiceId },
+                select: {
+                    id: true,
+                    invoice_type: true,
+                    status: true,
+                    total_lkr: true,
+                    invoice_adjustment: {
+                        select: { signed_amount_lkr: true },
+                    },
+                    payment: {
+                        where: { status: 'SETTLED' },
+                        select: { amount_lkr: true },
+                    },
+                },
+            });
+
+            if (!invoice) {
+                throw new NotFoundException('Invoice not found');
+            }
+
+            if (!['ISSUED', 'PART_PAID'].includes(invoice.status)) {
+                throw new ConflictException(
+                    'Invoice is unavailable for adjustment',
+                );
+            }
+
+            const now = new Date();
+
+            const dayEnd = await tx.day_end_close.findUnique({
+                where: {
+                    business_date: colomboBusinessDate(now),
+                },
+                select: { status: true },
+            });
+
+            if (dayEnd?.status === 'CLOSED') {
+                throw new ConflictException(
+                    'Business date is already closed',
+                );
+            }
+
+            const payable = invoice.invoice_adjustment.reduce(
+                (sum, entry) => sum.plus(entry.signed_amount_lkr),
+                invoice.total_lkr,
+            );
+
+            const paid = invoice.payment.reduce(
+                (sum, payment) => sum.plus(payment.amount_lkr),
+                new Prisma.Decimal(0),
+            );
+
+            if (!payable.eq(input.expectedPayableLkr)) {
+                throw new ConflictException(
+                    'Invoice balance changed; reload invoice',
+                );
+            }
+
+            if (input.type === 'CANCELLATION' && paid.gt(0)) {
+                throw new ConflictException(
+                    'Received payments require refund reconciliation',
+                );
+            }
+
+            const correctedPayable =
+                input.type === 'CANCELLATION'
+                    ? new Prisma.Decimal(0)
+                    : new Prisma.Decimal(input.correctedPayableLkr);
+
+            if (correctedPayable.lt(paid)) {
+                throw new ConflictException(
+                    'Corrected amount is below received payments',
+                );
+            }
+
+            const adjustmentAmount = correctedPayable.minus(payable);
+
+            if (adjustmentAmount.isZero()) {
+                throw new ConflictException('No monetary change');
+            }
+
+            if (invoice.invoice_type === 'GUEST') {
+                const folio = await tx.folio_posting.findUnique({
+                    where: { invoice_id: invoiceId },
+                    select: {
+                        id: true,
+                        status: true,
+                        method: true,
+                    },
+                });
+
+                if (
+                    !folio ||
+                    folio.method !== 'MANUAL' ||
+                    folio.status !== 'PENDING'
+                ) {
+                    throw new ConflictException(
+                        'Guest folio requires manual reconciliation',
+                    );
+                }
+
+                const updated = await tx.folio_posting.updateMany({
+                    where: {
+                        id: folio.id,
+                        status: 'PENDING',
+                    },
+                    data: { amount_lkr: correctedPayable },
+                });
+
+                if (updated.count !== 1) {
+                    throw new ConflictException('Folio changed');
+                }
+            }
+
+            const adjustment = await tx.invoice_adjustment.create({
+                data: {
+                    invoice_id: invoiceId,
+                    adjustment_type: input.type,
+                    signed_amount_lkr: adjustmentAmount,
+                    reason: input.reason,
+                    authorized_by_staff_id: actor.id,
+                    created_at: now,
+                },
+            });
+
+            const outstanding = correctedPayable.minus(paid);
+
+            const status =
+                input.type === 'CANCELLATION'
+                    ? 'CANCELLED'
+                    : invoice.invoice_type !== 'GUEST' &&
+                        outstanding.isZero()
+                        ? 'PAID'
+                        : invoice.status;
+
+            const updated = await tx.invoice.updateMany({
+                where: {
+                    id: invoiceId,
+                    status: invoice.status,
+                },
+                data: { status },
+            });
+
+            if (updated.count !== 1) {
+                throw new ConflictException('Invoice changed');
+            }
+
+            await tx.audit_event.create({
+                data: {
+                    actor_staff_id: actor.id,
+                    entity_name: 'invoice_adjustment',
+                    entity_id: adjustment.id,
+                    action: 'ADJUST_INVOICE',
+                    details: {
+                        invoiceId,
+                        adjustmentType: input.type,
+                        previousPayableLkr: payable.toFixed(2),
+                        correctedPayableLkr:
+                            correctedPayable.toFixed(2),
+                        reason: input.reason,
+                    },
+                },
+            });
+
+            return {
+                invoiceId,
+                adjustmentId: adjustment.id,
+                adjustmentLkr: adjustmentAmount.toFixed(2),
+                payableLkr: correctedPayable.toFixed(2),
+                outstandingLkr: outstanding.toFixed(2),
                 status,
             };
         });

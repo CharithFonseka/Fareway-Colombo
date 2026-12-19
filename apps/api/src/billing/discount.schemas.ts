@@ -31,3 +31,20 @@ export const applyDiscountSchema = z.discriminatedUnion('type', [
 
 export type CreateCouponInput = z.infer<typeof createCouponSchema>;
 export type ApplyDiscountInput = z.infer<typeof applyDiscountSchema>;
+
+export const adjustInvoiceSchema = z.discriminatedUnion('type', [
+    z.strictObject({
+        type: z.literal('PRICE_CHANGE'),
+        expectedPayableLkr: lkr,
+        correctedPayableLkr: lkr,
+        reason: z.string().trim().min(1).max(300),
+    }),
+    z.strictObject({
+        type: z.literal('CANCELLATION'),
+        expectedPayableLkr: lkr,
+        reason: z.string().trim().min(1).max(300),
+    }),
+]);
+
+export type AdjustInvoiceInput =
+    z.infer<typeof adjustInvoiceSchema>;

@@ -13,8 +13,10 @@ import { DiscountService } from './discount.service.js';
 import {
     createCouponSchema,
     applyDiscountSchema,
+    adjustInvoiceSchema,
     type CreateCouponInput,
     type ApplyDiscountInput,
+    type AdjustInvoiceInput,
 } from './discount.schemas.js';
 
 @Controller('staff/billing')
@@ -40,5 +42,16 @@ export class DiscountController {
         input: ApplyDiscountInput,
     ) {
         return this.discounts.applyDiscount(actor, id, input);
+    }
+
+    @Post('invoices/:id/adjust')
+    @Can(StaffPolicy, 'admin')
+    adjustInvoice(
+        @CurrentUser() actor: StaffPrincipal,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body({ schema: adjustInvoiceSchema })
+        input: AdjustInvoiceInput,
+    ) {
+        return this.discounts.adjustInvoice(actor, id, input);
     }
 }

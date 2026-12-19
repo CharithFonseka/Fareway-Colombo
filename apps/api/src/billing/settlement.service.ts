@@ -69,6 +69,9 @@ export class SettlementService {
             where: {
                 guest_stay_id: stayId,
                 status: { in: ['PENDING', 'FAILED'] },
+                invoice_folio_posting_invoice_idToinvoice: {
+                    status: { not: 'CANCELLED' },
+                },
             },
             orderBy: { id: 'asc' },
         });
