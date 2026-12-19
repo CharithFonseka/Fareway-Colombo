@@ -15,6 +15,7 @@ import { WalkInOrdersModule } from './walk-in-orders/walk-in-orders.module.js';
 import { CorporateModule } from './corporate/corporate.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { ReportsModule } from './reports/reports.module.js';
+import { NotificationsModule } from './notifications/notifications.module.js';
 
 @Module({
   imports: [
@@ -48,6 +49,7 @@ import { ReportsModule } from './reports/reports.module.js';
     CorporateModule,
     BillingModule,
     ReportsModule,
+    NotificationsModule,
   ],
   controllers: [AppController],
   providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
