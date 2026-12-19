@@ -50,6 +50,7 @@ describe('guest handoff', () => {
                 findUnique: vi.fn().mockResolvedValue(readyGuest()),
                 updateMany: vi.fn().mockResolvedValue({ count: 1 }),
             },
+            day_end_close: { findUnique: vi.fn().mockResolvedValue(null) },
             tax_rate: { findFirst: vi.fn().mockResolvedValue({ id, percent: new Prisma.Decimal(10) }) },
             system_setting: { findUnique: vi.fn().mockResolvedValue({ setting_value: '10000.00' }) },
             invoice_line: {
@@ -102,6 +103,7 @@ describe('guest handoff', () => {
                 findUnique: vi.fn().mockResolvedValue(readyGuest()),
                 updateMany: vi.fn(),
             },
+            day_end_close: { findUnique: vi.fn().mockResolvedValue(null) },
             tax_rate: { findFirst: vi.fn().mockResolvedValue(null) },
         };
         const prisma = {

@@ -79,6 +79,7 @@ function createFolioDb(postingStatus: 'PENDING' | 'FAILED' | 'POSTED') {
                 .fn()
                 .mockResolvedValue({ role: 'CASHIER', is_active: true }),
         },
+        day_end_close: { findUnique: vi.fn().mockResolvedValue(null) },
         folio_posting: {
             findUnique: vi.fn().mockResolvedValue({
                 id: postingId,

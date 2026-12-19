@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { isSupportedOrder, supportedOrderWhere } from './order-channel.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import {
     queueCustomerOrderNotification,
@@ -99,21 +100,7 @@ export function isSupportedIntakeOrder(order: {
     qr_code?: { qr_kind: string } | null;
     customer?: { customer_type: string } | null;
 }): boolean {
-    return (
-        (order.source === 'QR' &&
-            !!order.guest_stay_id &&
-            !order.is_internal) ||
-        (order.source === 'STAFF' && order.is_internal) ||
-        (order.source === 'QR' &&
-            !order.guest_stay_id &&
-            !order.is_internal &&
-            order.qr_code?.qr_kind === 'COUNTER' &&
-            order.customer?.customer_type === 'WALK_IN') ||
-        (order.source === 'STAFF' &&
-            !order.guest_stay_id &&
-            !order.is_internal &&
-            order.customer?.customer_type === 'CORPORATE')
-    );
+    return isSupportedOrder(order);
 }
 
 @Injectable()
@@ -142,36 +129,14 @@ export class StaffIntakeService {
         return staff.role;
     }
 
-    async queue(actor: StaffPrincipal) {
+    async queue(actor: StaffPrincipal, status = 'REQUESTED') {
         const role = await this.requireIntakeStaff(this.prisma, actor.id);
+        if (!['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY', 'DELIVERED', 'COLLECTED', 'CANCELLED', 'ALL'].includes(status)) throw new BadRequestException('Invalid order status');
 
         return this.prisma.laundry_order.findMany({
             where: {
-                status: 'REQUESTED',
-                OR: [
-                    {
-                        source: 'QR',
-                        guest_stay_id: { not: null },
-                        is_internal: false,
-                    },
-                    {
-                        source: 'STAFF',
-                        is_internal: true,
-                    },
-                    {
-                        source: 'QR',
-                        guest_stay_id: null,
-                        is_internal: false,
-                        qr_code: { is: { qr_kind: 'COUNTER' } },
-                        customer: { is: { customer_type: 'WALK_IN' } },
-                    },
-                    {
-                        source: 'STAFF',
-                        guest_stay_id: null,
-                        is_internal: false,
-                        customer: { is: { customer_type: 'CORPORATE' } },
-                    },
-                ],
+                ...(status === 'ALL' ? {} : { status }),
+                OR: supportedOrderWhere,
                 ...(role === 'ROOM_BOY' ? { intake_staff_id: actor.id } : {}),
             },
             select: {
@@ -306,30 +271,7 @@ export class StaffIntakeService {
                         where: {
                             id: orderId,
                             status: 'REQUESTED',
-                            OR: [
-                                {
-                                    source: 'QR',
-                                    guest_stay_id: { not: null },
-                                    is_internal: false,
-                                },
-                                {
-                                    source: 'STAFF',
-                                    is_internal: true,
-                                },
-                                {
-                                    source: 'QR',
-                                    guest_stay_id: null,
-                                    is_internal: false,
-                                    qr_code: { is: { qr_kind: 'COUNTER' } },
-                                    customer: { is: { customer_type: 'WALK_IN' } },
-                                },
-                                {
-                                    source: 'STAFF',
-                                    guest_stay_id: null,
-                                    is_internal: false,
-                                    customer: { is: { customer_type: 'CORPORATE' } },
-                                },
-                            ],
+                            OR: supportedOrderWhere,
                             ...(role === 'ROOM_BOY'
                                 ? { intake_staff_id: actor.id }
                                 : {}),

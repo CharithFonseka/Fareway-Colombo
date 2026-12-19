@@ -103,6 +103,7 @@ export class CatalogController {
 
     @Post('tiers')
     @Can(StaffPolicy, 'admin')
+    @Can(StaffPolicy, 'permission', () => ['EDIT_PRICES' as const])
     addTier(
         @CurrentUser() actor: StaffPrincipal,
         @Body({ schema: tierSchema }) input: TierInput,

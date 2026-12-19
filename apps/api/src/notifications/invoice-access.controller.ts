@@ -29,4 +29,11 @@ export class InvoiceAccessController {
     ) {
         return this.access.view(input.token);
     }
+
+    @Post('history')
+    @Header('Cache-Control', 'no-store')
+    @Throttle({ default: { limit: 5, ttl: 60_000 } })
+    history(@Body({ schema: invoiceAccessSchema }) input: InvoiceAccessInput) {
+        return this.access.history(input.token);
+    }
 }

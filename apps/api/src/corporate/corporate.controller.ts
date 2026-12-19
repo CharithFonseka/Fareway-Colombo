@@ -5,6 +5,7 @@ import {
   Param,
   ParseUUIDPipe,
   Post,
+  Patch,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
@@ -14,6 +15,8 @@ import { CorporateService } from './corporate.service.js';
 import {
   corporatePriceRuleSchema,
   createCorporateAccountSchema,
+  updateCorporateAccountSchema,
+  type UpdateCorporateAccountInput,
   type CorporatePriceRuleInput,
   type CreateCorporateAccountInput,
 } from './corporate.schemas.js';
@@ -45,6 +48,12 @@ export class CorporateController {
     @Param('id', ParseUUIDPipe) id: string,
   ) {
     return this.corporate.priceRules(actor, id);
+  }
+
+  @Patch(':id')
+  @Can(StaffPolicy, 'admin')
+  updateAccount(@CurrentUser() actor: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body({ schema: updateCorporateAccountSchema }) input: UpdateCorporateAccountInput) {
+    return this.corporate.updateAccount(actor, id, input);
   }
 
   @Post(':id/price-rules')

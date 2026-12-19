@@ -30,3 +30,6 @@ export const createStaySchema = z.strictObject({
     customer: guestCustomerSchema,
 });
 export type CreateStayInput = z.infer<typeof createStaySchema>;
+
+export const duplicateOverrideSchema = z.strictObject({ reason: z.string().trim().min(1).max(300) });
+export type DuplicateOverrideInput = z.infer<typeof duplicateOverrideSchema>;

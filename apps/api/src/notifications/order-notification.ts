@@ -5,7 +5,9 @@ export type CustomerOrderEvent =
     | 'PROCESSING'
     | 'READY'
     | 'DELIVERED'
-    | 'COLLECTED';
+    | 'COLLECTED'
+    | 'INVOICE_GENERATED'
+    | 'TRACKING_LINK';
 
 export async function queueCustomerOrderNotification(
     tx: Prisma.TransactionClient,
@@ -49,8 +51,9 @@ export async function queueCustomerOrderNotification(
     if (customer.customer_type === 'CORPORATE') {
         if (!customer.corporate_account?.is_active) return;
 
-        channel = 'EMAIL';
-        recipient = customer.corporate_account.registered_email;
+        if (customer.notification_channel === 'WHATSAPP' && /^\+[1-9]\d{7,14}$/.test(customer.mobile ?? '')) {
+            channel = 'WHATSAPP'; recipient = customer.mobile!;
+        } else { channel = 'EMAIL'; recipient = customer.corporate_account.registered_email; }
     } else {
         const validMobile =
             customer.mobile &&

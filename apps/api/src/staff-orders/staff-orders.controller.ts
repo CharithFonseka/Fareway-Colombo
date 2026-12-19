@@ -1,4 +1,4 @@
-import { Body, Controller, Post } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
 import { StaffPolicy } from '../auth/staff.policy.js';
@@ -9,6 +9,8 @@ import {
     staffWalkInOrderSchema,
     type StaffGuestOrderInput,
     type StaffWalkInOrderInput,
+    notificationPreferenceSchema,
+    type NotificationPreferenceInput,
 } from './staff-orders.schemas.js';
 
 @Controller('staff/orders')
@@ -33,5 +35,15 @@ export class StaffOrdersController {
         input: StaffWalkInOrderInput,
     ) {
         return this.orders.submitWalkIn(actor, input);
+    }
+
+    @Get('customers')
+    @Can(StaffPolicy, 'admin')
+    customers(@CurrentUser() actor: StaffPrincipal) { return this.orders.listCustomers(actor); }
+
+    @Patch('customers/:id/notification-preference')
+    @Can(StaffPolicy, 'admin')
+    preference(@CurrentUser() actor: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body({ schema: notificationPreferenceSchema }) input: NotificationPreferenceInput) {
+        return this.orders.setNotificationPreference(actor, id, input.channel);
     }
 }

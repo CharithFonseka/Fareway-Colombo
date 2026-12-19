@@ -11,6 +11,7 @@ import {
     queueCustomerOrderNotification,
 } from '../notifications/order-notification.js';
 import { calculateFinalInvoice } from './final-invoice.js';
+import { assertOpenBusinessDate } from './closed-day.js';
 import { requireHighValueApproval } from './approval-gate.js';
 import { newInvoiceNo } from './invoice-number.js';
 import { planPaidHandoff } from './paid-handoff.plan.js';
@@ -83,7 +84,7 @@ export class GuestHandoffService {
                     });
                     if (
                         !order ||
-                        order.source !== 'QR' ||
+                        !['QR', 'STAFF'].includes(order.source) ||
                         order.is_internal ||
                         !order.customer_id ||
                         !order.guest_stay_id ||
@@ -103,6 +104,7 @@ export class GuestHandoffService {
                     }
 
                     const completedAt = new Date();
+                    await assertOpenBusinessDate(tx, completedAt);
                     const tax = await tx.tax_rate.findFirst({
                         where: { effective_from: { lte: completedAt } },
                         orderBy: { effective_from: 'desc' },
@@ -130,7 +132,7 @@ export class GuestHandoffService {
                         where: {
                             id: orderId,
                             status: 'READY',
-                            source: 'QR',
+                            source: order.source,
                             is_internal: false,
                             guest_stay_id: order.guest_stay_id,
                             intake_staff_id: actor.id,
@@ -209,6 +211,7 @@ export class GuestHandoffService {
                         },
                     });
                     await queueCustomerOrderNotification(tx, orderId, 'DELIVERED');
+                    await queueCustomerOrderNotification(tx, orderId, 'INVOICE_GENERATED');
                     if (order.processing_staff_id) {
                         await tx.notification.create({
                             data: {

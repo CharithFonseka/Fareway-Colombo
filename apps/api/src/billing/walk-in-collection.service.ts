@@ -137,12 +137,25 @@ export class WalkInCollectionService {
                         calculated.totalLkr,
                         tax.id,
                     );
-                    if (calculated.totalLkr.isZero() && input.payment) {
-                        throw new ConflictException('A zero-value order needs no payment');
+                    let discount = new Prisma.Decimal(0);
+                    let couponId: string | null = null;
+                    if (input.discount) {
+                        const grant = await tx.staff_permission_grant.findFirst({ where: { staff_user_id: actor.id, permission_code: 'APPLY_DISCOUNTS', revoked_at: null }, select: { id: true } });
+                        if (!grant) throw new ForbiddenException('APPLY_DISCOUNTS permission required');
+                        if (!calculated.totalLkr.eq(input.discount.expectedPayableLkr)) throw new ConflictException('Invoice amount changed; reload');
+                        if (input.discount.type === 'MANUAL_DISCOUNT') discount = new Prisma.Decimal(input.discount.amountLkr);
+                        else {
+                            const coupon = await tx.coupon.findUnique({ where: { code: input.discount.couponCode }, include: { invoice_adjustment: { select: { id: true } } } });
+                            if (!coupon?.is_active || coupon.valid_from > completedAt || coupon.valid_until <= completedAt || coupon.invoice_adjustment) throw new ConflictException('Coupon unavailable');
+                            couponId = coupon.id;
+                            discount = coupon.discount_type === 'FIXED' ? coupon.discount_value : calculated.totalLkr.times(coupon.discount_value).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+                        }
+                        if (discount.lte(0) || discount.gt(calculated.totalLkr)) throw new ConflictException('Invalid discount amount');
                     }
-                    if (!calculated.totalLkr.isZero() && !input.payment) {
-                        throw new ConflictException('Payment confirmation is required at collection');
-                    }
+                    const payable = calculated.totalLkr.minus(discount);
+                    const payments = input.payments?.map(payment => ({ ...payment, amount: new Prisma.Decimal(payment.amountLkr) })) ?? (input.payment ? [{ ...input.payment, amount: payable }] : []);
+                    const paymentTotal = payments.reduce((sum, payment) => sum.plus(payment.amount), new Prisma.Decimal(0));
+                    if (payments.some(payment => payment.amount.lte(0)) || !paymentTotal.eq(payable)) throw new ConflictException('Confirmed payments must equal the payable amount');
 
                     const changed = await tx.laundry_order.updateMany({
                         where: {
@@ -206,26 +219,33 @@ export class WalkInCollectionService {
                             amount_lkr: line.amountLkr,
                         })),
                     });
-                    let paymentId: string | null = null;
-                    if (input.payment) {
+                    if (input.discount) {
+                        const adjustment = await tx.invoice_adjustment.create({ data: {
+                            invoice_id: invoice.id, coupon_id: couponId, adjustment_type: input.discount.type,
+                            signed_amount_lkr: discount.negated(), reason: input.discount.reason, authorized_by_staff_id: actor.id,
+                        } });
+                        await tx.audit_event.create({ data: { actor_staff_id: actor.id, entity_name: 'invoice_adjustment', entity_id: adjustment.id, action: 'APPLY_INVOICE_DISCOUNT', details: { invoiceId: invoice.id, discountLkr: discount.toFixed(2) } } });
+                    }
+                    const paymentIds: string[] = [];
+                    for (const supplied of payments) {
                         const payment = await tx.payment.create({
                             data: {
                                 invoice_id: invoice.id,
                                 received_by_staff_id: actor.id,
                                 day_end_close_id: close?.id,
-                                method: input.payment.method,
+                                method: supplied.method,
                                 status: 'SETTLED',
-                                amount_lkr: calculated.totalLkr,
-                                card_last4: input.payment.method === 'CARD'
-                                    ? input.payment.cardLast4 : null,
-                                bank_reference: input.payment.method === 'BANK_TRANSFER'
-                                    ? input.payment.bankReference : null,
+                                amount_lkr: supplied.amount,
+                                card_last4: supplied.method === 'CARD'
+                                    ? supplied.cardLast4 : null,
+                                bank_reference: supplied.method === 'BANK_TRANSFER'
+                                    ? supplied.bankReference : null,
                                 business_date: businessDate,
                                 recorded_at: completedAt,
                             },
                             select: { id: true },
                         });
-                        paymentId = payment.id;
+                        paymentIds.push(payment.id);
                     }
                     await tx.order_status_event.create({
                         data: {
@@ -237,6 +257,7 @@ export class WalkInCollectionService {
                         },
                     });
                     await queueCustomerOrderNotification(tx, orderId, 'COLLECTED');
+                    await queueCustomerOrderNotification(tx, orderId, 'INVOICE_GENERATED');
                     if (order.processing_staff_id) {
                         await tx.notification.create({
                             data: {
@@ -257,7 +278,7 @@ export class WalkInCollectionService {
                             details: {
                                 orderId,
                                 taxRateId: tax.id,
-                                paymentId,
+                                paymentIds,
                                 paymentMethod: input.payment?.method ?? null,
                                 businessDate: businessDate.toISOString().slice(0, 10),
                                 checkedItems: handoff.length,
@@ -275,7 +296,10 @@ export class WalkInCollectionService {
                         subtotalLkr: calculated.subtotalLkr.toFixed(2),
                         taxLkr: calculated.taxLkr.toFixed(2),
                         totalLkr: calculated.totalLkr.toFixed(2),
-                        paymentId,
+                        payableLkr: payable.toFixed(2),
+                        discountLkr: discount.toFixed(2),
+                        paymentId: paymentIds[0] ?? null,
+                        paymentIds,
                         paymentStatus: 'PAID' as const,
                     };
                 },

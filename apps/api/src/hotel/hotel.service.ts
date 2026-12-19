@@ -41,7 +41,7 @@ export class HotelService {
     constructor(
         private readonly prisma: PrismaService,
         private readonly passwords: PasswordHasher,
-    ) { }
+    ) {}
 
     private async requireAdmin(
         tx: Prisma.TransactionClient,
@@ -65,7 +65,8 @@ export class HotelService {
                 },
                 select: { id: true },
             });
-            if (!grant) throw new ForbiddenException('MANAGE_QR permission required');
+            if (!grant)
+                throw new ForbiddenException('MANAGE_QR permission required');
         }
     }
 
@@ -144,7 +145,8 @@ export class HotelService {
                 where: { id: roomId },
                 select: { id: true, is_active: true },
             });
-            if (!room?.is_active) throw new NotFoundException('Active room not found');
+            if (!room?.is_active)
+                throw new NotFoundException('Active room not found');
 
             await this.requireRoomBoy(tx, input.roomBoyId);
             const updated = await tx.room.update({
@@ -225,20 +227,28 @@ export class HotelService {
                         select: { id: true },
                     });
                     if (activeStay) {
-                        throw new ConflictException('Room already has an active stay');
+                        throw new ConflictException(
+                            'Room already has an active stay',
+                        );
                     }
 
                     let customerId: string;
                     if (input.customer.kind === 'existing') {
                         const customer = await tx.customer.findUnique({
                             where: { id: input.customer.customerId },
-                            select: { id: true, customer_type: true, is_active: true },
+                            select: {
+                                id: true,
+                                customer_type: true,
+                                is_active: true,
+                            },
                         });
                         if (
                             !customer?.is_active ||
                             customer.customer_type !== 'GUEST'
                         ) {
-                            throw new BadRequestException('Active guest customer required');
+                            throw new BadRequestException(
+                                'Active guest customer required',
+                            );
                         }
                         customerId = customer.id;
                     } else {
@@ -282,7 +292,10 @@ export class HotelService {
                     });
                     return created;
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
 
             return { ...stay, accessCode };
@@ -322,7 +335,10 @@ export class HotelService {
                     });
                     return { id: stayId };
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
             return { ...stay, accessCode };
         } catch (error) {
@@ -331,40 +347,86 @@ export class HotelService {
     }
 
     async checkOut(actor: StaffPrincipal, stayId: string) {
-        return this.prisma.$transaction(async (tx) => {
-            await this.requireAdmin(tx, actor.id);
-            const stay = await tx.guest_stay.findUnique({
-                where: { id: stayId },
-                select: { checked_in_at: true, checked_out_at: true },
-            });
-            if (!stay || stay.checked_out_at) {
-                throw new NotFoundException('Active stay not found');
-            }
+        try {
+            return await this.prisma.$transaction(
+                async (tx) => {
+                    await this.requireAdmin(tx, actor.id);
+                    const stay = await tx.guest_stay.findUnique({
+                        where: { id: stayId },
+                        select: { checked_in_at: true, checked_out_at: true },
+                    });
+                    if (!stay || stay.checked_out_at) {
+                        throw new NotFoundException('Active stay not found');
+                    }
 
-            const checkedOutAt = new Date();
-            if (checkedOutAt <= stay.checked_in_at) {
-                throw new ConflictException('Checkout must follow check-in');
-            }
+                    const checkedOutAt = new Date();
+                    if (checkedOutAt <= stay.checked_in_at) {
+                        throw new ConflictException(
+                            'Checkout must follow check-in',
+                        );
+                    }
 
-            const updated = await tx.guest_stay.updateMany({
-                where: { id: stayId, checked_out_at: null },
-                data: { checked_out_at: checkedOutAt },
-            });
-            if (updated.count !== 1) {
-                throw new ConflictException('Stay changed; retry');
-            }
+                    const [pendingOrder, pendingFolio] = await Promise.all([
+                        tx.laundry_order.findFirst({
+                            where: {
+                                guest_stay_id: stayId,
+                                status: {
+                                    in: [
+                                        'REQUESTED',
+                                        'RECEIVED',
+                                        'PROCESSING',
+                                        'READY',
+                                    ],
+                                },
+                            },
+                            select: { id: true },
+                        }),
+                        tx.folio_posting.findFirst({
+                            where: {
+                                guest_stay_id: stayId,
+                                status: { not: 'POSTED' },
+                                invoice_folio_posting_invoice_idToinvoice: {
+                                    status: { not: 'CANCELLED' },
+                                },
+                            },
+                            select: { id: true },
+                        }),
+                    ]);
+                    if (pendingOrder || pendingFolio) {
+                        throw new ConflictException(
+                            'Complete laundry orders and post outstanding folio charges before checkout',
+                        );
+                    }
 
-            await tx.audit_event.create({
-                data: {
-                    actor_staff_id: actor.id,
-                    entity_name: 'guest_stay',
-                    entity_id: stayId,
-                    action: 'CHECK_OUT_GUEST',
-                    details: { checkedOutAt: checkedOutAt.toISOString() },
+                    const updated = await tx.guest_stay.updateMany({
+                        where: { id: stayId, checked_out_at: null },
+                        data: { checked_out_at: checkedOutAt },
+                    });
+                    if (updated.count !== 1) {
+                        throw new ConflictException('Stay changed; retry');
+                    }
+
+                    await tx.audit_event.create({
+                        data: {
+                            actor_staff_id: actor.id,
+                            entity_name: 'guest_stay',
+                            entity_id: stayId,
+                            action: 'CHECK_OUT_GUEST',
+                            details: {
+                                checkedOutAt: checkedOutAt.toISOString(),
+                            },
+                        },
+                    });
+                    return { id: stayId, checkedOutAt };
                 },
-            });
-            return { id: stayId, checkedOutAt };
-        });
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
+            );
+        } catch (error) {
+            rethrowConflict(error);
+        }
     }
 
     async rotateRoomQr(actor: StaffPrincipal, roomId: string) {
@@ -410,7 +472,10 @@ export class HotelService {
                     });
                     return created;
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
             return { ...qr, token };
         } catch (error) {
@@ -452,11 +517,86 @@ export class HotelService {
                     });
                     return created;
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
             return { ...qr, token };
         } catch (error) {
             rethrowConflict(error);
         }
+    }
+
+    async deactivateQr(actor: StaffPrincipal, id: string) {
+        return this.prisma.$transaction(
+            async (tx) => {
+                await this.requireAdmin(tx, actor.id, 'MANAGE_QR');
+                const changed = await tx.qr_code.updateMany({
+                    where: { id, revoked_at: null },
+                    data: { revoked_at: new Date() },
+                });
+                if (changed.count !== 1)
+                    throw new NotFoundException('Active QR not found');
+                await tx.audit_event.create({
+                    data: {
+                        actor_staff_id: actor.id,
+                        entity_name: 'qr_code',
+                        entity_id: id,
+                        action: 'DEACTIVATE_QR',
+                        details: {},
+                    },
+                });
+                return { id, revoked: true };
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+    }
+
+    async overrideDuplicate(
+        actor: StaffPrincipal,
+        orderId: string,
+        reason: string,
+    ) {
+        return this.prisma.$transaction(
+            async (tx) => {
+                await this.requireAdmin(tx, actor.id);
+                const changed = await tx.laundry_order.updateMany({
+                    where: {
+                        id: orderId,
+                        guest_stay_id: { not: null },
+                        is_internal: false,
+                        status: {
+                            in: [
+                                'REQUESTED',
+                                'RECEIVED',
+                                'PROCESSING',
+                                'READY',
+                            ],
+                        },
+                        duplicate_override_by_staff_id: null,
+                    },
+                    data: {
+                        duplicate_override_by_staff_id: actor.id,
+                        duplicate_override_reason: reason,
+                    },
+                });
+                if (changed.count !== 1)
+                    throw new ConflictException(
+                        'Unresolved guest order is unavailable for override',
+                    );
+                await tx.audit_event.create({
+                    data: {
+                        actor_staff_id: actor.id,
+                        entity_name: 'laundry_order',
+                        entity_id: orderId,
+                        action: 'OVERRIDE_GUEST_DUPLICATE',
+                        details: { reason },
+                    },
+                });
+                return { orderId, overrideGranted: true };
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
     }
 }

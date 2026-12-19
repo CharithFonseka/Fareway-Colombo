@@ -17,6 +17,8 @@ import { ApprovalController } from './approval.controller.js';
 import { ApprovalService } from './approval.service.js';
 import { DayEndController } from './day-end.controller.js';
 import { DayEndService } from './day-end.service.js';
+import { ConsolidatedBillController } from './consolidated-bill.controller.js';
+import { ConsolidatedBillService } from './consolidated-bill.service.js';
 
 @Module({
     imports: [DatabaseModule],
@@ -29,6 +31,7 @@ import { DayEndService } from './day-end.service.js';
         DiscountController,
         ApprovalController,
         DayEndController,
+        ConsolidatedBillController,
     ],
     providers: [
         GuestHandoffService,
@@ -38,6 +41,7 @@ import { DayEndService } from './day-end.service.js';
         DiscountService,
         ApprovalService,
         DayEndService,
+        ConsolidatedBillService,
     ],
 })
 export class BillingModule { }

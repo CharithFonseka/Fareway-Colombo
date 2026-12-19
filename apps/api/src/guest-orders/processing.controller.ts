@@ -5,6 +5,7 @@ import {
     Param,
     ParseUUIDPipe,
     Post,
+    Query,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
@@ -14,6 +15,8 @@ import { ProcessingService } from './processing.service.js';
 import {
     assignProcessingSchema,
     resolveIssueSchema,
+    freeReturnSchema,
+    type FreeReturnInput,
     type AssignProcessingInput,
     type ResolveIssueInput,
 } from './processing.schemas.js';
@@ -24,8 +27,8 @@ export class ProcessingController {
 
     @Get()
     @Can(StaffPolicy, 'staff')
-    queue(@CurrentUser() actor: StaffPrincipal) {
-        return this.processing.queue(actor);
+    queue(@CurrentUser() actor: StaffPrincipal, @Query('status') status?: string) {
+        return this.processing.queue(actor, status);
     }
 
     @Post(':id/assign')
@@ -56,5 +59,14 @@ export class ProcessingController {
         @Body({ schema: resolveIssueSchema }) input: ResolveIssueInput,
     ) {
         return this.processing.resolveIssue(actor, id, issueId, input);
+    }
+
+    @Post(':id/items/:itemId/free-return')
+    @Can(StaffPolicy, 'staff')
+    freeReturn(@CurrentUser() actor: StaffPrincipal,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('itemId', ParseUUIDPipe) itemId: string,
+        @Body({ schema: freeReturnSchema }) input: FreeReturnInput) {
+        return this.processing.freeReturn(actor, id, itemId, input.reason);
     }
 }

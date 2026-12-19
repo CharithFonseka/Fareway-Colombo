@@ -16,6 +16,8 @@ import {
     assignRoomBoySchema,
     createRoomSchema,
     createStaySchema,
+    duplicateOverrideSchema,
+    type DuplicateOverrideInput,
     type AssignRoomBoyInput,
     type CreateRoomInput,
     type CreateStayInput,
@@ -98,5 +100,18 @@ export class HotelController {
     @Can(StaffPolicy, 'permission', () => ['MANAGE_QR' as const])
     rotateCounterQr(@CurrentUser() actor: StaffPrincipal) {
         return this.hotel.rotateCounterQr(actor);
+    }
+
+    @Patch('qr/:id/deactivate')
+    @Can(StaffPolicy, 'admin')
+    @Can(StaffPolicy, 'permission', () => ['MANAGE_QR' as const])
+    deactivateQr(@CurrentUser() actor: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+        return this.hotel.deactivateQr(actor, id);
+    }
+
+    @Post('orders/:id/duplicate-override')
+    @Can(StaffPolicy, 'admin')
+    overrideDuplicate(@CurrentUser() actor: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body({ schema: duplicateOverrideSchema }) input: DuplicateOverrideInput) {
+        return this.hotel.overrideDuplicate(actor, id, input.reason);
     }
 }

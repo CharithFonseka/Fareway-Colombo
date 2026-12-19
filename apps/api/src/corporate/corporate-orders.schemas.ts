@@ -30,3 +30,8 @@ export const submitCorporateOrderSchema = z.strictObject({
 export type SubmitCorporateOrderInput = z.infer<
   typeof submitCorporateOrderSchema
 >;
+
+export const submitCorporateQrOrderSchema = submitCorporateOrderSchema.extend({
+  qrToken: z.string().min(1).max(128),
+});
+export type SubmitCorporateQrOrderInput = z.infer<typeof submitCorporateQrOrderSchema>;

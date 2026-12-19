@@ -5,6 +5,7 @@ import {
     Param,
     ParseUUIDPipe,
     Post,
+    Query,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
@@ -22,8 +23,8 @@ export class StaffIntakeController {
 
     @Get()
     @Can(StaffPolicy, 'staff')
-    queue(@CurrentUser() actor: StaffPrincipal) {
-        return this.intake.queue(actor);
+    queue(@CurrentUser() actor: StaffPrincipal, @Query('status') status?: string) {
+        return this.intake.queue(actor, status);
     }
 
     @Get(':id')

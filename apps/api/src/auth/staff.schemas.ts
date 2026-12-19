@@ -44,6 +44,10 @@ export const createStaffSchema = z
     .strict();
 export type CreateStaffInput = z.infer<typeof createStaffSchema>;
 
+export const updateStaffSchema = createStaffSchema.partial().extend({ isActive: z.literal(true).optional() })
+    .refine((input) => Object.keys(input).length > 0, 'Provide a change');
+export type UpdateStaffInput = z.infer<typeof updateStaffSchema>;
+
 export const grantPermissionSchema = z
     .object({ permissionCode: permissionCodeSchema })
     .strict();

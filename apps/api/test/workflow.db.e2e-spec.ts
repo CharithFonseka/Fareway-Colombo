@@ -1,0 +1,412 @@
+import type { INestApplication } from '@nestjs/common';
+import { PasswordHasher } from '@nestjs/authentication';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { AppModule } from '../src/app.module.js';
+import { PrismaService } from '../src/database/prisma.service.js';
+import { APPROVAL_THRESHOLD_KEY } from '../src/billing/approval-gate.js';
+import { colomboBusinessDate } from '../src/billing/business-date.js';
+import { hashQrToken } from '../src/hotel/access-tokens.js';
+
+describe.skipIf(!process.env.TEST_DATABASE_URL)(
+    'Laundry workflow (PostgreSQL)',
+    () => {
+        let app: INestApplication;
+        let prisma: PrismaService;
+
+        beforeAll(async () => {
+            const url = new URL(process.env.TEST_DATABASE_URL!);
+            if (!/^\/fareway_test_[a-z0-9]+$/.test(url.pathname)) {
+                throw new Error(
+                    'A dedicated fareway_test_ database is required',
+                );
+            }
+            vi.stubEnv('DATABASE_URL', url.toString());
+            vi.stubEnv(
+                'JWT_SECRET',
+                'fareway-integration-test-only-secret-123456789',
+            );
+            vi.stubEnv('INVOICE_EMAIL_ENABLED', 'false');
+            vi.stubEnv('ORDER_MESSAGE_ENABLED', 'false');
+            const module = await Test.createTestingModule({
+                imports: [AppModule],
+            }).compile();
+            app = module.createNestApplication();
+            await app.init();
+            prisma = app.get(PrismaService);
+            expect(await prisma.staff_user.count()).toBe(0);
+        });
+
+        afterAll(async () => {
+            if (app) await app.close();
+            vi.unstubAllEnvs();
+        });
+
+        it('processes staff guest and walk-in orders and a corporate QR order', async () => {
+            const password = 'LaundryTest!123';
+            const passwordHash = await app.get(PasswordHasher).hash(password);
+            const createStaff = (username: string, role: string) =>
+                prisma.staff_user.create({
+                    data: {
+                        username,
+                        role,
+                        display_name: username,
+                        password_hash: passwordHash,
+                    },
+                });
+            const admin = await createStaff('test-admin', 'ADMIN');
+            const roomBoy = await createStaff('test-room', 'ROOM_BOY');
+            const cashier = await createStaff('test-cashier', 'CASHIER');
+            const laundry = await createStaff('test-laundry', 'LAUNDRY_STAFF');
+            await prisma.staff_permission_grant.create({
+                data: {
+                    staff_user_id: admin.id,
+                    granted_by_staff_id: admin.id,
+                    permission_code: 'MANAGE_QR',
+                },
+            });
+            await prisma.staff_permission_grant.create({
+                data: {
+                    staff_user_id: cashier.id,
+                    granted_by_staff_id: admin.id,
+                    permission_code: 'APPLY_DISCOUNTS',
+                },
+            });
+            await prisma.staff_permission_grant.create({
+                data: {
+                    staff_user_id: laundry.id,
+                    granted_by_staff_id: admin.id,
+                    permission_code: 'APPLY_DISCOUNTS',
+                },
+            });
+            const past = new Date(Date.now() - 86_400_000);
+            await prisma.system_setting.create({
+                data: {
+                    setting_key: APPROVAL_THRESHOLD_KEY,
+                    setting_value: '100000',
+                    updated_by_staff_id: admin.id,
+                },
+            });
+            await prisma.tax_rate.create({
+                data: {
+                    percent: 10,
+                    effective_from: past,
+                    set_by_staff_id: admin.id,
+                },
+            });
+            const item = await prisma.item_type.create({
+                data: { name: 'Test garment' },
+            });
+            const service = await prisma.service_type.create({
+                data: { name: 'Test wash' },
+            });
+            const tier = await prisma.service_tier.create({
+                data: { name: 'Test normal', turnaround_hours: 24 },
+            });
+            const guest = await prisma.customer.create({
+                data: { name: 'Test guest', customer_type: 'GUEST' },
+            });
+            const room = await prisma.room.create({
+                data: { room_no: 'TEST-101', assigned_room_boy_id: roomBoy.id },
+            });
+            const stay = await prisma.guest_stay.create({
+                data: {
+                    room_id: room.id,
+                    customer_id: guest.id,
+                    access_code_hash: 'integration-fixture',
+                    checked_in_at: past,
+                },
+            });
+            const corporate = await prisma.customer.create({
+                data: {
+                    name: 'Test company',
+                    customer_type: 'CORPORATE',
+                    email: 'company@example.test',
+                },
+            });
+            const account = await prisma.corporate_account.create({
+                data: {
+                    customer_id: corporate.id,
+                    registered_email: 'company@example.test',
+                    billing_cycle: 'DAILY',
+                },
+            });
+            await prisma.price_rule.createMany({
+                data: ['GUEST', 'WALK_IN', 'CORPORATE'].map((type) => ({
+                    customer_type: type,
+                    corporate_account_id:
+                        type === 'CORPORATE' ? account.id : null,
+                    item_type_id: item.id,
+                    service_type_id: service.id,
+                    unit_price_lkr: 250,
+                    effective_from: past,
+                })),
+            });
+            const qrToken = 'isolated-counter-qr-test-token';
+            const qr = await prisma.qr_code.create({
+                data: {
+                    qr_kind: 'COUNTER',
+                    token_hash: hashQrToken(qrToken),
+                    created_by_staff_id: admin.id,
+                },
+            });
+
+            const http = request(app.getHttpServer());
+            async function login(username: string) {
+                const response = await http
+                    .post('/auth/token')
+                    .send({ username, password })
+                    .expect(200);
+                const token: string =
+                    response.body.accessToken ?? response.body.access_token;
+                expect(typeof token).toBe('string');
+                return `Bearer ${token}`;
+            }
+            const adminAuth = await login(admin.username);
+            const roomAuth = await login(roomBoy.username);
+            const cashierAuth = await login(cashier.username);
+            const laundryAuth = await login(laundry.username);
+            await http
+                .patch(`/staff/${cashier.id}`)
+                .set('Authorization', cashierAuth)
+                .send({ displayName: 'Unauthorized edit' })
+                .expect(403);
+            await http
+                .patch(`/staff/${cashier.id}`)
+                .set('Authorization', adminAuth)
+                .send({ displayName: 'Updated cashier' })
+                .expect(200);
+            await http
+                .patch(`/corporate/accounts/${account.id}`)
+                .set('Authorization', adminAuth)
+                .send({ creditDays: 7 })
+                .expect(200);
+            const input = {
+                serviceTierId: tier.id,
+                items: [
+                    {
+                        itemTypeId: item.id,
+                        serviceTypeId: service.id,
+                        quantity: 2,
+                    },
+                ],
+            };
+            async function ready(orderId: string, intakeAuth: string, freeReturn = false) {
+                const line = await prisma.order_item.findFirstOrThrow({
+                    where: { order_id: orderId },
+                });
+                await http
+                    .post(`/staff/intake/orders/${orderId}/receive`)
+                    .set('Authorization', intakeAuth)
+                    .send({
+                        items: [{ orderItemId: line.id, verifiedQuantity: 2 }],
+                    })
+                    .expect(201);
+                await http
+                    .post(`/staff/processing/orders/${orderId}/assign`)
+                    .set('Authorization', adminAuth)
+                    .send({ staffId: laundry.id })
+                    .expect(201);
+                await http
+                    .post(`/staff/processing/orders/${orderId}/start`)
+                    .set('Authorization', laundryAuth)
+                    .expect(201);
+                if (freeReturn) {
+                    await http
+                        .post(`/staff/processing/orders/${orderId}/items/${line.id}/free-return`)
+                        .set('Authorization', laundryAuth)
+                        .send({ reason: 'Test free return' })
+                        .expect(201);
+                }
+                await http
+                    .post(`/staff/processing/orders/${orderId}/ready`)
+                    .set('Authorization', laundryAuth)
+                    .expect(201);
+                return {
+                    items: [{ orderItemId: line.id, handoffQuantity: 2 }],
+                };
+            }
+
+            const guestOrder = await http
+                .post('/staff/orders/guest')
+                .set('Authorization', roomAuth)
+                .send({ ...input, guestStayId: stay.id })
+                .expect(201);
+            await http
+                .patch(`/hotel/stays/${stay.id}/check-out`)
+                .set('Authorization', adminAuth)
+                .expect(409);
+            const guestHandoff = await ready(guestOrder.body.orderId, roomAuth);
+            await http
+                .post(`/staff/guest/orders/${guestOrder.body.orderId}/deliver`)
+                .set('Authorization', roomAuth)
+                .send(guestHandoff)
+                .expect(201);
+            await http
+                .patch(`/hotel/stays/${stay.id}/check-out`)
+                .set('Authorization', adminAuth)
+                .expect(409);
+            const folio = await prisma.folio_posting.findFirstOrThrow({
+                where: { guest_stay_id: stay.id },
+            });
+            await http
+                .post(`/staff/billing/folios/${folio.id}/confirm`)
+                .set('Authorization', cashierAuth)
+                .send({ externalReference: 'TEST-FOLIO' })
+                .expect(201);
+            await http
+                .patch(`/hotel/stays/${stay.id}/check-out`)
+                .set('Authorization', adminAuth)
+                .expect(200);
+
+            await http
+                .post('/staff/orders/walk-in')
+                .set('Authorization', cashierAuth)
+                .send({
+                    ...input,
+                    name: 'Test walk-in',
+                    mobile: '+94771234567',
+                    unexpected: true,
+                })
+                .expect(400);
+            const walkIn = await http
+                .post('/staff/orders/walk-in')
+                .set('Authorization', cashierAuth)
+                .send({
+                    ...input,
+                    name: 'Test walk-in',
+                    mobile: '+94771234567',
+                })
+                .expect(201);
+            const handoff = await ready(walkIn.body.orderId, cashierAuth);
+            await http
+                .post(`/staff/billing/orders/${walkIn.body.orderId}/request-approval`)
+                .set('Authorization', roomAuth)
+                .expect(404);
+            await http
+                .post(`/staff/walk-in/orders/${walkIn.body.orderId}/collect`)
+                .set('Authorization', cashierAuth)
+                .send({
+                    ...handoff,
+                    payments: [{ method: 'CASH', amountLkr: '1' }],
+                })
+                .expect(409);
+            expect(
+                (
+                    await prisma.laundry_order.findUniqueOrThrow({
+                        where: { id: walkIn.body.orderId },
+                    })
+                ).status,
+            ).toBe('READY');
+            const collect = await http
+                .post(`/staff/walk-in/orders/${walkIn.body.orderId}/collect`)
+                .set('Authorization', cashierAuth)
+                .send({
+                    ...handoff,
+                    discount: {
+                        type: 'MANUAL_DISCOUNT',
+                        amountLkr: '50',
+                        expectedPayableLkr: '550',
+                        reason: 'Test discount',
+                    },
+                    payments: [
+                        { method: 'CASH', amountLkr: '200' },
+                        { method: 'CARD', amountLkr: '300', cardLast4: '1234' },
+                    ],
+                })
+                .expect(201);
+            expect(collect.body.taxLkr).toBe('50.00');
+            expect(collect.body.payableLkr).toBe('500.00');
+            expect(collect.body.paymentIds).toHaveLength(2);
+            expect(
+                await prisma.payment.count({
+                    where: { id: { in: collect.body.paymentIds } },
+                }),
+            ).toBe(2);
+
+            const freeOrder = await http
+                .post('/staff/orders/walk-in')
+                .set('Authorization', cashierAuth)
+                .send({ ...input, name: 'Test walk-in', mobile: '+94771234567' })
+                .expect(201);
+            const freeHandoff = await ready(freeOrder.body.orderId, cashierAuth, true);
+            const freeInvoice = await http
+                .post(`/staff/walk-in/orders/${freeOrder.body.orderId}/collect`)
+                .set('Authorization', cashierAuth)
+                .send(freeHandoff)
+                .expect(201);
+            expect(freeInvoice.body.payableLkr).toBe('0.00');
+            expect(freeInvoice.body.paymentIds).toEqual([]);
+            const statement = await http
+                .post('/staff/billing/consolidated-bill')
+                .set('Authorization', cashierAuth)
+                .send({ invoiceIds: [collect.body.invoiceId, freeInvoice.body.invoiceId] })
+                .expect(201);
+            expect(statement.body.totalLkr).toBe('500.00');
+            expect(statement.body.outstandingLkr).toBe('0.00');
+
+            const qrOrder = await http
+                .post('/corporate/orders')
+                .send({
+                    ...input,
+                    qrToken,
+                    registeredEmail: account.registered_email,
+                })
+                .expect(201);
+            const corporateHandoff = await ready(
+                qrOrder.body.orderId,
+                cashierAuth,
+            );
+            await http
+                .post(`/staff/corporate/orders/${qrOrder.body.orderId}/collect`)
+                .set('Authorization', cashierAuth)
+                .send(corporateHandoff)
+                .expect(201);
+            expect(
+                (
+                    await prisma.laundry_order.findUniqueOrThrow({
+                        where: { id: qrOrder.body.orderId },
+                    })
+                ).status,
+            ).toBe('COLLECTED');
+            await http
+                .patch(`/corporate/accounts/${account.id}`)
+                .set('Authorization', adminAuth)
+                .send({ isActive: false })
+                .expect(409);
+            await http
+                .patch(`/hotel/qr/${qr.id}/deactivate`)
+                .set('Authorization', adminAuth)
+                .expect(200);
+            await http
+                .post('/corporate/orders')
+                .send({
+                    ...input,
+                    qrToken,
+                    registeredEmail: account.registered_email,
+                })
+                .expect(401);
+
+            const date = colomboBusinessDate(new Date());
+            const day = date.toISOString().slice(0, 10);
+            await prisma.day_end_close.create({ data: {
+                business_date: date,
+                opening_float_lkr: 0,
+                expected_cash_lkr: 200,
+                counted_cash_lkr: 200,
+                status: 'CLOSED',
+                approved_by_staff_id: admin.id,
+                closed_at: new Date(),
+            } });
+            const report = await http.post('/staff/reports/custom')
+                .set('Authorization', adminAuth)
+                .send({ from: day, to: day, dataset: 'payments', columns: ['method', 'amountLkr'], filters: [{ column: 'method', value: 'CASH' }] })
+                .expect(201);
+            expect(report.body.rows).toEqual([['CASH', '200.00']]);
+            await http.post('/staff/reports/custom')
+                .set('Authorization', adminAuth)
+                .send({ from: day, to: day, dataset: 'payments', columns: ['card_last4'] })
+                .expect(400);
+        }, 30_000);
+    },
+);

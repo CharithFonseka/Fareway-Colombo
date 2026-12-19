@@ -7,6 +7,7 @@ import {
 import nodemailer from 'nodemailer';
 import type { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { trackingLink } from './tracking-link.js';
 
 export const orderMessages = {
     CUSTOMER_ORDER_RECEIVED:
@@ -19,6 +20,8 @@ export const orderMessages = {
         'Your laundry has been delivered.',
     CUSTOMER_ORDER_COLLECTED:
         'Your laundry has been collected.',
+    CUSTOMER_ORDER_INVOICE_GENERATED: 'Your laundry invoice has been generated.',
+    CUSTOMER_ORDER_TRACKING_LINK: 'Track your laundry order using this link:',
 } as const;
 
 type OrderMessageEvent = keyof typeof orderMessages;
@@ -141,14 +144,14 @@ export class OrderMessageService implements OnModuleInit, OnModuleDestroy {
 
         if (notification.channel === 'WHATSAPP') {
             if (
-                customer.customer_type === 'CORPORATE' ||
+                (customer.customer_type === 'CORPORATE' && !customer.corporate_account?.is_active) ||
                 !customer.mobile ||
                 !/^\+[1-9]\d{7,14}$/.test(customer.mobile) ||
                 customer.mobile !== notification.recipient
             ) {
                 return { valid: false };
             }
-            return { valid: true, fallbackEmail: customer.email ?? null };
+            return { valid: true, fallbackEmail: customer.customer_type === 'CORPORATE' ? customer.corporate_account?.registered_email ?? null : customer.email ?? null };
         }
 
         return { valid: false };
@@ -227,6 +230,7 @@ export class OrderMessageService implements OnModuleInit, OnModuleDestroy {
                                             select: {
                                                 id: true,
                                                 order_ref: true,
+                                                tracking_token_hash: true,
                                                 is_internal: true,
                                                 customer: {
                                                     select: {
@@ -278,8 +282,15 @@ export class OrderMessageService implements OnModuleInit, OnModuleDestroy {
 
                             const orderRef =
                                 notification.laundry_order!.order_ref;
-                            const message =
-                                orderMessages[notification.event_name];
+                            let message: string = orderMessages[notification.event_name];
+                            if (notification.event_name === 'CUSTOMER_ORDER_TRACKING_LINK') {
+                                const link = trackingLink(orderRef, notification.laundry_order!.tracking_token_hash);
+                                if (!link) {
+                                    await tx.notification.update({ where: { id: entry.id }, data: { attempt_count: attempts, status: attempts >= 2 ? 'UNDELIVERED' : 'RETRY', last_error: 'Tracking link configuration unavailable' } });
+                                    return;
+                                }
+                                message = `${message} ${link}`;
+                            }
 
                             if (notification.channel === 'WHATSAPP') {
                                 const wa = this.whatsAppConfig(
@@ -298,6 +309,7 @@ export class OrderMessageService implements OnModuleInit, OnModuleDestroy {
                                         `${wa.apiUrl}/${wa.phoneNumberId}/messages`,
                                         {
                                             method: 'POST',
+                                            signal: AbortSignal.timeout(15_000),
                                             headers: {
                                                 Authorization: `Bearer ${wa.accessToken}`,
                                                 'Content-Type':

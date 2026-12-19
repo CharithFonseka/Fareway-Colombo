@@ -15,3 +15,8 @@ export type StaffGuestOrderInput =
 
 export type StaffWalkInOrderInput =
     z.infer<typeof staffWalkInOrderSchema>;
+
+export const notificationPreferenceSchema = z.strictObject({
+    channel: z.enum(['EMAIL', 'WHATSAPP']).nullable(),
+});
+export type NotificationPreferenceInput = z.infer<typeof notificationPreferenceSchema>;

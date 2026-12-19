@@ -8,6 +8,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { colomboBusinessDate } from './business-date.js';
+import { assertOpenBusinessDate } from './closed-day.js';
 import type {
     ConfirmFolioInput,
     CorporateSettlementInput,
@@ -117,6 +118,7 @@ export class SettlementService {
             }
 
             const postedAt = new Date();
+            await assertOpenBusinessDate(tx, postedAt);
 
             const updated = await tx.folio_posting.updateMany({
                 where: {

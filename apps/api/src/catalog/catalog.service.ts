@@ -245,6 +245,7 @@ export class CatalogService {
     try {
       return await this.prisma.$transaction(async (tx) => {
         await this.requireAdmin(tx, actor.id);
+        await this.requirePricePermission(tx, actor.id);
         const tier = await tx.service_tier.create({
           data: {
             name: input.name,

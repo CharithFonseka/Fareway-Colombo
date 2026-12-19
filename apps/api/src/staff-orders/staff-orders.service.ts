@@ -11,6 +11,8 @@ import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { normalizeWalkInMobile } from '../walk-in-orders/walk-in-orders.service.js';
+import { createWalkInTracking } from '../notifications/tracking-link.js';
+import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import type {
     StaffGuestOrderInput,
     StaffWalkInOrderInput,
@@ -47,7 +49,7 @@ export class StaffOrdersService {
     private async requireRole(
         tx: Prisma.TransactionClient,
         actorId: string,
-        role: 'ROOM_BOY' | 'CASHIER',
+        role: 'ROOM_BOY' | 'CASHIER' | 'ADMIN',
     ) {
         const staff = await tx.staff_user.findUnique({
             where: { id: actorId },
@@ -142,13 +144,13 @@ export class StaffOrdersService {
             });
         }
 
-        const trackingToken = randomBytes(32).toString('base64url');
+        const orderRef = `FW-${randomBytes(12).toString('hex').toUpperCase()}`;
+        const tracking = customerType === 'WALK_IN' ? createWalkInTracking(orderRef) : { token: randomBytes(32).toString('base64url'), deliveryEnabled: false };
+        const trackingToken = tracking.token;
 
         const order = await tx.laundry_order.create({
             data: {
-                order_ref: `FW-${randomBytes(12)
-                    .toString('hex')
-                    .toUpperCase()}`,
+                order_ref: orderRef,
                 customer_id: customerId,
                 guest_stay_id: guestStayId,
                 service_tier_id: tier.id,
@@ -183,6 +185,7 @@ export class StaffOrdersService {
                 changed_by_staff_id: actorId,
             },
         });
+        if (tracking.deliveryEnabled) await queueCustomerOrderNotification(tx, order.id, 'TRACKING_LINK');
 
         await tx.notification.create({
             data: {
@@ -337,6 +340,24 @@ export class StaffOrdersService {
                 null,
                 input,
             );
+        });
+    }
+
+    async listCustomers(actor: StaffPrincipal) {
+        await this.requireRole(this.prisma, actor.id, 'ADMIN');
+        return this.prisma.customer.findMany({ select: { id: true, name: true, customer_type: true, mobile: true, email: true, notification_channel: true, is_active: true }, orderBy: { name: 'asc' }, take: 500 });
+    }
+
+    async setNotificationPreference(actor: StaffPrincipal, id: string, channel: 'EMAIL' | 'WHATSAPP' | null) {
+        return this.transaction(async (tx) => {
+            await this.requireRole(tx, actor.id, 'ADMIN');
+            const customer = await tx.customer.findUnique({ where: { id }, include: { corporate_account: true } });
+            if (!customer) throw new NotFoundException('Customer not found');
+            const email = customer.customer_type === 'CORPORATE' ? customer.corporate_account?.registered_email : customer.email;
+            if ((channel === 'EMAIL' && !email) || (channel === 'WHATSAPP' && !/^\+[1-9]\d{7,14}$/.test(customer.mobile ?? ''))) throw new ConflictException('Contact required for the selected channel');
+            await tx.customer.update({ where: { id }, data: { notification_channel: channel } });
+            await tx.audit_event.create({ data: { actor_staff_id: actor.id, entity_name: 'customer', entity_id: id, action: 'UPDATE_NOTIFICATION_PREFERENCE', details: { channel } } });
+            return { customerId: id, channel };
         });
     }
 }

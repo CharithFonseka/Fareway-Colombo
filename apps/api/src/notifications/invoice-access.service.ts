@@ -8,7 +8,7 @@ import { hashQrToken } from '../hotel/access-tokens.js';
 
 @Injectable()
 export class InvoiceAccessService {
-    constructor(private readonly prisma: PrismaService) { }
+    constructor(private readonly prisma: PrismaService) {}
 
     async view(token: string) {
         const invoice = await this.prisma.invoice.findUnique({
@@ -65,9 +65,7 @@ export class InvoiceAccessService {
             !invoice.access_expires_at ||
             invoice.access_expires_at <= new Date()
         ) {
-            throw new UnauthorizedException(
-                'Invalid or expired invoice link',
-            );
+            throw new UnauthorizedException('Invalid or expired invoice link');
         }
 
         const payable = invoice.invoice_adjustment.reduce(
@@ -97,5 +95,73 @@ export class InvoiceAccessService {
             items: invoice.invoice_line,
             adjustments: invoice.invoice_adjustment,
         };
+    }
+
+    async history(token: string) {
+        return this.prisma.$transaction(
+            async (tx) => {
+                const access = await tx.invoice.findUnique({
+                    where: { access_token_hash: hashQrToken(token) },
+                    select: {
+                        invoice_type: true,
+                        access_expires_at: true,
+                        customer_id: true,
+                        customer: {
+                            select: {
+                                is_active: true,
+                                corporate_account: {
+                                    select: { is_active: true },
+                                },
+                            },
+                        },
+                    },
+                });
+                if (
+                    !access ||
+                    access.invoice_type !== 'CORPORATE' ||
+                    !access.access_expires_at ||
+                    access.access_expires_at <= new Date() ||
+                    !access.customer.is_active ||
+                    !access.customer.corporate_account?.is_active
+                )
+                    throw new UnauthorizedException(
+                        'Invalid or expired invoice link',
+                    );
+                const [orders, invoices] = await Promise.all([
+                    tx.laundry_order.findMany({
+                        where: {
+                            customer_id: access.customer_id,
+                            is_internal: false,
+                        },
+                        select: {
+                            order_ref: true,
+                            status: true,
+                            submitted_at: true,
+                            completed_at: true,
+                        },
+                        orderBy: { submitted_at: 'desc' },
+                        take: 100,
+                    }),
+                    tx.invoice.findMany({
+                        where: {
+                            customer_id: access.customer_id,
+                            invoice_type: 'CORPORATE',
+                        },
+                        select: {
+                            invoice_no: true,
+                            status: true,
+                            period_start: true,
+                            period_end: true,
+                            total_lkr: true,
+                            issued_at: true,
+                        },
+                        orderBy: { issued_at: 'desc' },
+                        take: 100,
+                    }),
+                ]);
+                return { orders, invoices };
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+        );
     }
 }

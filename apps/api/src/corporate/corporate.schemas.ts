@@ -18,6 +18,13 @@ export type CreateCorporateAccountInput = z.infer<
   typeof createCorporateAccountSchema
 >;
 
+export const updateCorporateAccountSchema = createCorporateAccountSchema.partial().extend({
+  isActive: z.boolean().optional(),
+  mobile: z.string().regex(/^\+[1-9]\d{7,14}$/).nullable().optional(),
+  notificationChannel: z.enum(['EMAIL', 'WHATSAPP']).nullable().optional(),
+}).refine(input => Object.keys(input).length > 0, 'Provide a change');
+export type UpdateCorporateAccountInput = z.infer<typeof updateCorporateAccountSchema>;
+
 export const corporatePriceRuleSchema = z
   .strictObject({
     itemTypeId: z.uuid(),

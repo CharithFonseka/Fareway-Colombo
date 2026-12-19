@@ -15,6 +15,8 @@ import { StaffAdminService } from './staff-admin.service.js';
 import { StaffPolicy } from './staff.policy.js';
 import {
   createStaffSchema,
+  updateStaffSchema,
+  type UpdateStaffInput,
   grantPermissionSchema,
   permissionCodeSchema,
   type CreateStaffInput,
@@ -77,5 +79,11 @@ export class StaffController {
     @Param('staffId', ParseUUIDPipe) staffId: string,
   ): Promise<void> {
     return this.staff.deactivate(actor, staffId);
+  }
+
+  @Patch(':staffId')
+  @Can(StaffPolicy, 'admin')
+  update(@CurrentUser() actor: StaffPrincipal, @Param('staffId', ParseUUIDPipe) staffId: string, @Body({ schema: updateStaffSchema }) input: UpdateStaffInput) {
+    return this.staff.update(actor, staffId, input);
   }
 }

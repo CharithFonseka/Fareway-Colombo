@@ -11,6 +11,8 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
 import { calculateReadyPreview } from '../billing/ready-preview.js';
+import { createWalkInTracking } from '../notifications/tracking-link.js';
+import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import type {
     SubmitWalkInOrderInput,
     TrackWalkInOrderInput,
@@ -195,10 +197,12 @@ export class WalkInOrdersService {
                             select: { id: true, is_active: true },
                         }));
 
-                    const trackingToken = randomBytes(32).toString('base64url');
+                    const orderRef = `FW-${randomBytes(12).toString('hex').toUpperCase()}`;
+                    const tracking = createWalkInTracking(orderRef);
+                    const trackingToken = tracking.token;
                     const order = await tx.laundry_order.create({
                         data: {
-                            order_ref: `FW-${randomBytes(12).toString('hex').toUpperCase()}`,
+                            order_ref: orderRef,
                             customer_id: customer.id,
                             qr_code_id: qr.id,
                             service_tier_id: tier.id,
@@ -230,6 +234,7 @@ export class WalkInOrdersService {
                             actor_type: 'CUSTOMER',
                         },
                     });
+                    if (tracking.deliveryEnabled) await queueCustomerOrderNotification(tx, order.id, 'TRACKING_LINK');
                     await tx.notification.createMany({
                         data: cashiers.map((cashier) => ({
                             order_id: order.id,
@@ -314,7 +319,7 @@ export class WalkInOrdersService {
 
         if (
             !order ||
-            order.source !== 'QR' ||
+            !['QR', 'STAFF'].includes(order.source) ||
             order.is_internal ||
             order.guest_stay_id ||
             order.customer?.customer_type !== 'WALK_IN' ||
@@ -366,10 +371,10 @@ export class WalkInOrdersService {
 
                     if (
                         !order ||
-                        order.source !== 'QR' ||
+                        !['QR', 'STAFF'].includes(order.source) ||
                         order.is_internal ||
                         order.guest_stay_id ||
-                        order.qr_code?.qr_kind !== 'COUNTER' ||
+                        (order.source === 'QR' && order.qr_code?.qr_kind !== 'COUNTER') ||
                         order.customer?.customer_type !== 'WALK_IN'
                     ) {
                         throw new UnauthorizedException('Invalid tracking token');

@@ -1,4 +1,5 @@
 import {
+    BadRequestException,
     ConflictException,
     ForbiddenException,
     Injectable,
@@ -6,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
+import { isSupportedOrder, supportedOrderWhere } from './order-channel.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import {
     queueCustomerOrderNotification,
@@ -52,26 +54,12 @@ export function isSupportedProcessingOrder(order: {
     qr_code?: { qr_kind: string } | null;
     customer?: { customer_type: string } | null;
 }): boolean {
-    return (
-        (order.source === 'QR' &&
-            !!order.guest_stay_id &&
-            !order.is_internal) ||
-        (order.source === 'STAFF' && order.is_internal) ||
-        (order.source === 'QR' &&
-            !order.guest_stay_id &&
-            !order.is_internal &&
-            order.qr_code?.qr_kind === 'COUNTER' &&
-            order.customer?.customer_type === 'WALK_IN') ||
-        (order.source === 'STAFF' &&
-            !order.guest_stay_id &&
-            !order.is_internal &&
-            order.customer?.customer_type === 'CORPORATE')
-    );
+    return isSupportedOrder(order);
 }
 
 @Injectable()
 export class ProcessingService {
-    constructor(private readonly prisma: PrismaService) { }
+    constructor(private readonly prisma: PrismaService) {}
 
     private async requireProcessingRole(
         tx: Prisma.TransactionClient,
@@ -92,36 +80,39 @@ export class ProcessingService {
         return staff.role;
     }
 
-    async queue(actor: StaffPrincipal) {
+    async queue(actor: StaffPrincipal, status?: string) {
         const role = await this.requireProcessingRole(this.prisma, actor.id);
+        if (
+            status &&
+            ![
+                'RECEIVED',
+                'PROCESSING',
+                'READY',
+                'DELIVERED',
+                'COLLECTED',
+                'ALL',
+            ].includes(status)
+        )
+            throw new BadRequestException('Invalid status');
 
         return this.prisma.laundry_order.findMany({
             where: {
-                OR: [
-                    {
-                        source: 'QR',
-                        guest_stay_id: { not: null },
-                        is_internal: false,
-                    },
-                    {
-                        source: 'STAFF',
-                        is_internal: true,
-                    },
-                    {
-                        source: 'QR',
-                        guest_stay_id: null,
-                        is_internal: false,
-                        qr_code: { is: { qr_kind: 'COUNTER' } },
-                        customer: { is: { customer_type: 'WALK_IN' } },
-                    },
-                    {
-                        source: 'STAFF',
-                        guest_stay_id: null,
-                        is_internal: false,
-                        customer: { is: { customer_type: 'CORPORATE' } },
-                    },
-                ],
-                status: { in: ['RECEIVED', 'PROCESSING'] },
+                OR: supportedOrderWhere,
+                status:
+                    status && status !== 'ALL'
+                        ? status
+                        : {
+                              in:
+                                  status === 'ALL'
+                                      ? [
+                                            'RECEIVED',
+                                            'PROCESSING',
+                                            'READY',
+                                            'DELIVERED',
+                                            'COLLECTED',
+                                        ]
+                                      : ['RECEIVED', 'PROCESSING'],
+                          },
                 ...(role === 'LAUNDRY_STAFF'
                     ? { processing_staff_id: actor.id }
                     : {}),
@@ -170,7 +161,8 @@ export class ProcessingService {
             return await this.prisma.$transaction(
                 async (tx) => {
                     if (
-                        (await this.requireProcessingRole(tx, actor.id)) !== 'ADMIN'
+                        (await this.requireProcessingRole(tx, actor.id)) !==
+                        'ADMIN'
                     ) {
                         throw new ForbiddenException('Admin required');
                     }
@@ -183,7 +175,9 @@ export class ProcessingService {
                         !assignee?.is_active ||
                         assignee.role !== 'LAUNDRY_STAFF'
                     ) {
-                        throw new NotFoundException('Active laundry staff not found');
+                        throw new NotFoundException(
+                            'Active laundry staff not found',
+                        );
                     }
 
                     const order = await tx.laundry_order.findUnique({
@@ -199,10 +193,7 @@ export class ProcessingService {
                             processing_staff_id: true,
                         },
                     });
-                    if (
-                        !order ||
-                        !isSupportedProcessingOrder(order)
-                    ) {
+                    if (!order || !isSupportedProcessingOrder(order)) {
                         throw new NotFoundException('Order not found');
                     }
                     if (
@@ -251,7 +242,10 @@ export class ProcessingService {
                         processingStaffId: input.staffId,
                     };
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
         } catch (error) {
             rethrowWriteConflict(error);
@@ -323,7 +317,11 @@ export class ProcessingService {
                             changed_by_staff_id: actor.id,
                         },
                     });
-                    await queueCustomerOrderNotification(tx, orderId, 'PROCESSING');
+                    await queueCustomerOrderNotification(
+                        tx,
+                        orderId,
+                        'PROCESSING',
+                    );
                     if (order.intake_staff_id) {
                         await tx.notification.create({
                             data: {
@@ -347,7 +345,10 @@ export class ProcessingService {
 
                     return { orderId, status: 'PROCESSING' as const };
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
         } catch (error) {
             rethrowWriteConflict(error);
@@ -436,13 +437,120 @@ export class ProcessingService {
                             entity_name: 'item_issue',
                             entity_id: issueId,
                             action: 'RESOLVE_ITEM_ISSUE',
-                            details: { orderId, resolutionNote: input.resolutionNote },
+                            details: {
+                                orderId,
+                                resolutionNote: input.resolutionNote,
+                            },
                         },
                     });
 
                     return { issueId, orderId, resolvedAt };
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
+            );
+        } catch (error) {
+            rethrowWriteConflict(error);
+        }
+    }
+
+    async freeReturn(
+        actor: StaffPrincipal,
+        orderId: string,
+        itemId: string,
+        reason: string,
+    ) {
+        try {
+            return await this.prisma.$transaction(
+                async (tx) => {
+                    const role = await this.requireProcessingRole(tx, actor.id);
+                    const order = await tx.laundry_order.findUnique({
+                        where: { id: orderId },
+                        select: {
+                            status: true,
+                            is_internal: true,
+                            processing_staff_id: true,
+                        },
+                    });
+                    if (
+                        !order ||
+                        order.is_internal ||
+                        (role !== 'ADMIN' &&
+                            order.processing_staff_id !== actor.id)
+                    ) {
+                        throw new NotFoundException(
+                            'Assigned billable order not found',
+                        );
+                    }
+                    if (!['RECEIVED', 'PROCESSING'].includes(order.status))
+                        throw new ConflictException(
+                            'Order must be received or processing',
+                        );
+                    const grant = await tx.staff_permission_grant.findFirst({
+                        where: {
+                            staff_user_id: actor.id,
+                            permission_code: 'APPLY_DISCOUNTS',
+                            revoked_at: null,
+                        },
+                        select: { id: true },
+                    });
+                    if (!grant)
+                        throw new ForbiddenException(
+                            'APPLY_DISCOUNTS permission required',
+                        );
+                    const item = await tx.order_item.findFirst({
+                        where: { id: itemId, order_id: orderId },
+                        select: {
+                            id: true,
+                            is_free: true,
+                            unit_price_lkr: true,
+                        },
+                    });
+                    if (!item)
+                        throw new NotFoundException('Order item not found');
+                    if (item.is_free)
+                        throw new ConflictException('Item is already free');
+                    const changed = await tx.order_item.updateMany({
+                        where: {
+                            id: itemId,
+                            order_id: orderId,
+                            is_free: false,
+                        },
+                        data: {
+                            is_free: true,
+                            unit_price_lkr: new Prisma.Decimal(0),
+                        },
+                    });
+                    if (changed.count !== 1)
+                        throw new ConflictException(
+                            'Order item changed; retry',
+                        );
+                    await tx.audit_event.create({
+                        data: {
+                            actor_staff_id: actor.id,
+                            entity_name: 'order_item',
+                            entity_id: itemId,
+                            action: 'MARK_RETURN_WITHOUT_CHARGE',
+                            details: {
+                                orderId,
+                                reason,
+                                previousUnitPriceLkr:
+                                    item.unit_price_lkr.toFixed(2),
+                            },
+                        },
+                    });
+                    return {
+                        orderItemId: itemId,
+                        isFree: true,
+                        unitPriceLkr: '0.00',
+                    };
+                },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
         } catch (error) {
             rethrowWriteConflict(error);

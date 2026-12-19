@@ -65,12 +65,15 @@ export class ApprovalService {
         tx: Prisma.TransactionClient,
         orderId: string,
         now: Date,
+        requester?: { id: string; role: string },
     ) {
         const order = await tx.laundry_order.findUnique({
             where: { id: orderId },
             select: {
                 id: true,
                 is_internal: true,
+                guest_stay_id: true,
+                intake_staff_id: true,
                 status: true,
                 tier_surcharge_percent: true,
                 service_tier: {
@@ -91,7 +94,13 @@ export class ApprovalService {
             },
         });
 
-        if (!order || order.is_internal) {
+        if (
+            !order || order.is_internal ||
+            (requester?.role === 'ROOM_BOY' &&
+                (!order.guest_stay_id || order.intake_staff_id !== requester.id)) ||
+            (requester?.role === 'CASHIER' && order.guest_stay_id &&
+                order.intake_staff_id !== requester.id)
+        ) {
             throw new NotFoundException('Billable order not found');
         }
 
@@ -191,7 +200,7 @@ export class ApprovalService {
 
     async requestApproval(actor: StaffPrincipal, orderId: string) {
         return this.transaction(async (tx) => {
-            await this.requireStaff(tx, actor.id, [
+            const role = await this.requireStaff(tx, actor.id, [
                 'ADMIN',
                 'CASHIER',
                 'ROOM_BOY',
@@ -202,6 +211,7 @@ export class ApprovalService {
                 tx,
                 orderId,
                 now,
+                { id: actor.id, role },
             );
             const threshold = await this.requireConfiguredThreshold(tx);
 

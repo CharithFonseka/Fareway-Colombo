@@ -9,6 +9,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type {
     CreateStaffInput,
+    UpdateStaffInput,
     PermissionCode,
 } from './staff.schemas.js';
 import type { StaffPrincipal } from './staff.types.js';
@@ -36,7 +37,7 @@ export class StaffAdminService {
     constructor(
         private readonly prisma: PrismaService,
         private readonly passwords: PasswordHasher,
-    ) { }
+    ) {}
 
     private async requireAdmin(
         db: Prisma.TransactionClient,
@@ -107,11 +108,7 @@ export class StaffAdminService {
         }
     }
 
-    async grant(
-        actor: StaffPrincipal,
-        staffId: string,
-        code: PermissionCode,
-    ) {
+    async grant(actor: StaffPrincipal, staffId: string, code: PermissionCode) {
         try {
             return await this.prisma.$transaction(async (tx) => {
                 await this.requireAdmin(tx, actor.id);
@@ -119,7 +116,8 @@ export class StaffAdminService {
                     where: { id: staffId },
                     select: { id: true, is_active: true },
                 });
-                if (!target?.is_active) throw new NotFoundException('Active staff not found');
+                if (!target?.is_active)
+                    throw new NotFoundException('Active staff not found');
 
                 const grant = await tx.staff_permission_grant.create({
                     data: {
@@ -187,10 +185,7 @@ export class StaffAdminService {
         });
     }
 
-    async deactivate(
-        actor: StaffPrincipal,
-        staffId: string,
-    ): Promise<void> {
+    async deactivate(actor: StaffPrincipal, staffId: string): Promise<void> {
         if (actor.id === staffId) {
             throw new ForbiddenException('You cannot deactivate yourself');
         }
@@ -203,14 +198,17 @@ export class StaffAdminService {
                         where: { id: staffId },
                         select: { role: true, is_active: true },
                     });
-                    if (!target?.is_active) throw new NotFoundException('Active staff not found');
+                    if (!target?.is_active)
+                        throw new NotFoundException('Active staff not found');
 
                     if (target.role === 'ADMIN') {
                         const activeAdmins = await tx.staff_user.count({
                             where: { role: 'ADMIN', is_active: true },
                         });
                         if (activeAdmins <= 1) {
-                            throw new ForbiddenException('Keep at least one active Admin');
+                            throw new ForbiddenException(
+                                'Keep at least one active Admin',
+                            );
                         }
                     }
 
@@ -228,12 +226,115 @@ export class StaffAdminService {
                         },
                     });
                 },
-                { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
             );
         } catch (error) {
             if (hasPrismaCode(error, 'P2034')) {
                 throw new ConflictException('Staff record changed; retry');
             }
+            throw error;
+        }
+    }
+
+    async update(
+        actor: StaffPrincipal,
+        staffId: string,
+        input: UpdateStaffInput,
+    ) {
+        const passwordHash =
+            input.password === undefined
+                ? undefined
+                : await this.passwords.hash(input.password);
+        try {
+            return await this.prisma.$transaction(
+                async (tx) => {
+                    await this.requireAdmin(tx, actor.id);
+                    const target = await tx.staff_user.findUnique({
+                        where: { id: staffId },
+                        select: publicStaff,
+                    });
+                    if (!target) throw new NotFoundException('Staff not found');
+                    if (input.role && input.role !== target.role) {
+                        if (actor.id === staffId)
+                            throw new ForbiddenException(
+                                'You cannot change your own role',
+                            );
+                        if (
+                            target.role === 'ADMIN' &&
+                            target.is_active &&
+                            (await tx.staff_user.count({
+                                where: { role: 'ADMIN', is_active: true },
+                            })) <= 1
+                        )
+                            throw new ForbiddenException(
+                                'Keep at least one active Admin',
+                            );
+                        const [room, order] = await Promise.all([
+                            tx.room.findFirst({
+                                where: {
+                                    assigned_room_boy_id: staffId,
+                                    is_active: true,
+                                },
+                                select: { id: true },
+                            }),
+                            tx.laundry_order.findFirst({
+                                where: {
+                                    status: {
+                                        in: [
+                                            'REQUESTED',
+                                            'RECEIVED',
+                                            'PROCESSING',
+                                            'READY',
+                                        ],
+                                    },
+                                    OR: [
+                                        { intake_staff_id: staffId },
+                                        { processing_staff_id: staffId },
+                                    ],
+                                },
+                                select: { id: true },
+                            }),
+                        ]);
+                        if (room || order)
+                            throw new ConflictException(
+                                'Reassign rooms and open orders before changing role',
+                            );
+                    }
+                    const updated = await tx.staff_user.update({
+                        where: { id: staffId },
+                        data: {
+                            username: input.username,
+                            display_name: input.displayName,
+                            role: input.role,
+                            password_hash: passwordHash,
+                            is_active: input.isActive,
+                        },
+                        select: publicStaff,
+                    });
+                    await tx.audit_event.create({
+                        data: {
+                            actor_staff_id: actor.id,
+                            entity_name: 'staff_user',
+                            entity_id: staffId,
+                            action: 'UPDATE_STAFF',
+                            details: { changedFields: Object.keys(input) },
+                        },
+                    });
+                    return updated;
+                },
+                {
+                    isolationLevel:
+                        Prisma.TransactionIsolationLevel.Serializable,
+                },
+            );
+        } catch (error) {
+            if (hasPrismaCode(error, 'P2002') || hasPrismaCode(error, 'P2034'))
+                throw new ConflictException(
+                    'Staff record changed or username exists',
+                );
             throw error;
         }
     }

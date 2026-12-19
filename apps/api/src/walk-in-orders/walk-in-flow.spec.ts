@@ -24,11 +24,22 @@ describe('walk-in workflow guards', () => {
     it('rejects a counter QR with the wrong customer type', () => {
         const wrongCustomer = {
             ...counterOrder,
-            customer: { customer_type: 'CORPORATE' },
+            customer: { customer_type: 'GUEST' },
         };
 
         expect(isSupportedIntakeOrder(wrongCustomer)).toBe(false);
         expect(isSupportedProcessingOrder(wrongCustomer)).toBe(false);
+    });
+
+    it('accepts staff-assisted walk-ins and corporate counter QR orders', () => {
+        for (const order of [
+            { ...counterOrder, source: 'STAFF', qr_code: null },
+            { ...counterOrder, customer: { customer_type: 'CORPORATE' } },
+            { ...counterOrder, source: 'STAFF', qr_code: null, guest_stay_id: 'stay', customer: { customer_type: 'GUEST' } },
+        ]) {
+            expect(isSupportedIntakeOrder(order)).toBe(true);
+            expect(isSupportedProcessingOrder(order)).toBe(true);
+        }
     });
 
     it('allows cancellation only before receipt', () => {

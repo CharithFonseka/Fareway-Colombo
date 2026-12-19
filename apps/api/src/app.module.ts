@@ -1,7 +1,7 @@
-import { Module } from '@nestjs/common';
+import { Module, StandardSchemaValidationPipe } from '@nestjs/common';
 import { AuthenticationModule } from '@nestjs/authentication';
 import { AuthorizationModule } from '@nestjs/authorization';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
@@ -17,6 +17,7 @@ import { BillingModule } from './billing/billing.module.js';
 import { ReportsModule } from './reports/reports.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PhotosModule } from './photos/photos.module.js';
+import { StaffOrdersModule } from './staff-orders/staff-orders.module.js';
 
 @Module({
   imports: [
@@ -52,8 +53,13 @@ import { PhotosModule } from './photos/photos.module.js';
     ReportsModule,
     NotificationsModule,
     PhotosModule,
+    StaffOrdersModule,
   ],
   controllers: [AppController],
-  providers: [AppService, { provide: APP_GUARD, useClass: ThrottlerGuard }],
+  providers: [
+    AppService,
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_PIPE, useFactory: () => new StandardSchemaValidationPipe() },
+  ],
 })
 export class AppModule { }
