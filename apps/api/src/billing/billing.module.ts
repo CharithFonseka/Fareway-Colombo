@@ -11,6 +11,8 @@ import {
 import { CorporateBillingService } from './corporate-billing.service.js';
 import { SettlementController } from './settlement.controller.js';
 import { SettlementService } from './settlement.service.js';
+import { DiscountController } from './discount.controller.js';
+import { DiscountService } from './discount.service.js';
 
 @Module({
     imports: [DatabaseModule],
@@ -20,12 +22,14 @@ import { SettlementService } from './settlement.service.js';
         CorporateHandoffController,
         CorporateInvoiceController,
         SettlementController,
+        DiscountController,
     ],
     providers: [
         GuestHandoffService,
         WalkInCollectionService,
         CorporateBillingService,
         SettlementService,
+        DiscountService,
     ],
 })
 export class BillingModule { }
