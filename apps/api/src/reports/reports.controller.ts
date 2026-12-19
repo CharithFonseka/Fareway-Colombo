@@ -39,6 +39,7 @@ export class ReportsController {
         const sheets = [
             ['Summary', report.summary],
             ['Completed Laundry', report.completedLaundry],
+            ['Order Statistics', report.orderStatistics],
             ['Cancelled Bills', report.cancelledBills],
             ['Discounts', report.discounts],
             ['Damaged Items', report.damagedItems],

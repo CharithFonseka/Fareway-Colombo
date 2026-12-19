@@ -8,6 +8,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { z } from 'zod';
+import { calculateOrderStatistics } from './report-statistics.js';
 
 const rangeSchema = z.strictObject({
     from: z.iso.date(),
@@ -91,6 +92,7 @@ export class ReportsService {
                         source: true,
                         status: true,
                         received_at: true,
+                        due_at: true,
                         completed_at: true,
                         customer: {
                             select: { customer_type: true },
@@ -182,6 +184,10 @@ export class ReportsService {
                 source: order.source,
                 status: order.status,
                 completedAt: order.completed_at?.toISOString() ?? '',
+                completedLate:
+                    !!order.completed_at &&
+                    !!order.due_at &&
+                    order.completed_at > order.due_at,
                 turnaroundHours:
                     order.completed_at && order.received_at
                         ? Number((
@@ -252,6 +258,16 @@ export class ReportsService {
                 new Prisma.Decimal(0),
             );
 
+            const orderStatistics = calculateOrderStatistics(
+                submitted.map((order) => ({
+                    customerType: order.is_internal
+                        ? 'INTERNAL'
+                        : order.customer?.customer_type ?? 'UNKNOWN',
+                    source: order.source,
+                })),
+                completedLaundry,
+            );
+
             return {
                 cutoffDate,
                 summary: [{
@@ -263,6 +279,7 @@ export class ReportsService {
                     settledPaymentsLkr: settled.toFixed(2),
                 }],
                 completedLaundry,
+                orderStatistics,
                 cancelledBills,
                 discounts,
                 damagedItems,
