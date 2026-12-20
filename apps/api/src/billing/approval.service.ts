@@ -261,6 +261,23 @@ export class ApprovalService {
         });
     }
 
+    async previewApproval(actor: StaffPrincipal, orderId: string) {
+        return this.transaction(async tx => {
+            const role = await this.requireStaff(tx, actor.id, ['ADMIN', 'CASHIER', 'ROOM_BOY']);
+            const { tax, calculated } = await this.loadBillableOrder(tx, orderId, new Date(), { id: actor.id, role });
+            const threshold = await this.requireConfiguredThreshold(tx);
+            const required = calculated.totalLkr.gt(threshold);
+            let approved = null;
+            if (required) {
+                try { approved = await requireHighValueApproval(tx, orderId, calculated.totalLkr, tax.id); }
+                catch (error) { if (!(error instanceof ConflictException)) throw error; }
+            }
+            return { orderId, subtotalLkr: calculated.subtotalLkr.toFixed(2), taxLkr: calculated.taxLkr.toFixed(2),
+                taxRateId: tax.id, totalLkr: calculated.totalLkr.toFixed(2), thresholdLkr: threshold.toFixed(2),
+                required, approved, finalInvoice: false };
+        });
+    }
+
     async approveOrder(
         actor: StaffPrincipal,
         orderId: string,

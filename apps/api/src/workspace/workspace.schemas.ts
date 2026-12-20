@@ -1,0 +1,50 @@
+import { z } from 'zod';
+import { corporateEmailSchema } from '../corporate/corporate.schemas.js';
+
+export const searchSchema = z.object({
+    search: z.string().trim().max(120).optional(),
+    offset: z.coerce.number().int().min(0).max(1000000).default(0),
+    limit: z.coerce.number().int().min(1).max(100).default(50),
+    status: z.string().trim().max(30).optional(),
+});
+export type SearchInput = z.infer<typeof searchSchema>;
+export const qrSchema = z.strictObject({ qrToken: z.string().min(1).max(128) });
+export const corporateIdentitySchema = qrSchema.extend({
+    registeredEmail: corporateEmailSchema,
+});
+const quoteItemsSchema = z.strictObject({
+    serviceTierId: z.uuid(),
+    items: z
+        .array(
+            z.strictObject({
+                itemTypeId: z.uuid(),
+                serviceTypeId: z.uuid(),
+                quantity: z.number().int().min(1).max(100000),
+            }),
+        )
+        .min(1)
+        .max(100)
+        .refine(
+            (items) =>
+                new Set(
+                    items.map(
+                        (item) => `${item.itemTypeId}:${item.serviceTypeId}`,
+                    ),
+                ).size === items.length,
+            'Duplicate item and service',
+        ),
+});
+export const quoteSchema = quoteItemsSchema.extend({
+    qrToken: qrSchema.shape.qrToken,
+    customerType: z.enum(['GUEST', 'WALK_IN']),
+});
+export const staffQuoteSchema = quoteItemsSchema
+    .extend({
+        customerType: z.enum(['GUEST', 'WALK_IN', 'CORPORATE']),
+        corporateAccountId: z.uuid().optional(),
+    })
+    .refine(
+        (input) =>
+            (input.customerType === 'CORPORATE') === !!input.corporateAccountId,
+        'Corporate account required only for corporate quotes',
+    );

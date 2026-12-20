@@ -1,6 +1,7 @@
 import {
     Body,
     Controller,
+    Get,
     Param,
     ParseUUIDPipe,
     Post,
@@ -39,6 +40,12 @@ export class ApprovalController {
         @Param('id', ParseUUIDPipe) id: string,
     ) {
         return this.approvals.requestApproval(actor, id);
+    }
+
+    @Get('orders/:id/approval')
+    @Can(StaffPolicy, 'staff')
+    previewApproval(@CurrentUser() actor: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string) {
+        return this.approvals.previewApproval(actor, id);
     }
 
     @Post('orders/:id/approve')

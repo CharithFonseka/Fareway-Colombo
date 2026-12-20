@@ -56,3 +56,27 @@ For walk-in tracking links, set `WALK_IN_TRACKING_SECRET` to a separate stable
 secret of at least 32 characters and `WALK_IN_TRACKING_VIEW_URL` to the HTTPS
 customer tracking page. Keep the secret out of Git. The page reads the token
 from the URL fragment and submits it to the walk-in tracking API.
+
+## Frontend API lookups
+
+These endpoints complement the existing order and billing mutation endpoints.
+
+| Endpoint | Access and purpose |
+| --- | --- |
+| `POST /ordering/qr` | Public QR token validation; returns the room or counter context. |
+| `POST /ordering/corporate-identity` | Rate-limited registered-company email validation for counter QR orders. |
+| `POST /ordering/quote` | Public guest or walk-in estimate using QR, tier and item selections. |
+| `POST /staff/workspace/quote` | Role-scoped estimate, including corporate contract rates for eligible billing staff. |
+| `GET /staff/workspace/orders` and `/orders/:id` | Role- and assignment-scoped order lookup and timeline. |
+| `GET /staff/workspace/assigned-stays` | Room boy's assigned active stays. |
+| `GET /staff/workspace/customers` | Admin/cashier walk-in and corporate lookup. |
+| `GET /staff/workspace/invoices` and `/invoices/:id` | Admin/cashier invoices and server-calculated balances. |
+| `GET /staff/workspace/dashboard`, `/approvals`, `/qr-codes`, `/audit`, `/notification-delivery` | Admin operational and oversight views. |
+| `GET /staff/billing/orders/:id/approval` | Current verified price, tax and high-value approval status for eligible staff. |
+| `POST /staff/processing/orders/:id/items/:itemId/issues` | Assigned processor records an issue during processing. Damage/stain requires an uploaded photo. |
+| `POST /corporate/invoices/view` | Secure invoice link, optionally with `invoiceNo` from the same company account. |
+
+Lookup lists accept `offset` and `limit` where paginated; order and invoice lists
+accept `search` and `status`. Quotes are estimates and the server recalculates
+the charge during the normal billing transaction. Public corporate ordering
+does not disclose private contract rates based solely on a typed email address.

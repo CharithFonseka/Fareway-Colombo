@@ -63,3 +63,12 @@ export function calculateReadyPreview(order: ReadyPriceOrder) {
         totalBeforeTaxAdjustmentLkr: subtotal.plus(surcharge).toFixed(2),
     };
 }
+
+export async function readReadyEstimate(db: Prisma.TransactionClient, order: ReadyPriceOrder) {
+    const preview = calculateReadyPreview(order);
+    const tax = await db.tax_rate.findFirst({ where: { effective_from: { lte: new Date() } }, orderBy: { effective_from: 'desc' }, select: { id: true, percent: true } });
+    if (!tax) return { ...preview, estimatedTaxLkr: null, estimatedTotalLkr: null };
+    const subtotal = new Prisma.Decimal(preview.totalBeforeTaxAdjustmentLkr);
+    const amount = subtotal.times(tax.percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+    return { ...preview, taxCalculated: true, taxRateId: tax.id, taxPercent: tax.percent.toFixed(2), estimatedTaxLkr: amount.toFixed(2), estimatedTotalLkr: subtotal.plus(amount).toFixed(2) };
+}

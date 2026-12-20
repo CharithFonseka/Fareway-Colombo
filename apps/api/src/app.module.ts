@@ -18,6 +18,7 @@ import { ReportsModule } from './reports/reports.module.js';
 import { NotificationsModule } from './notifications/notifications.module.js';
 import { PhotosModule } from './photos/photos.module.js';
 import { StaffOrdersModule } from './staff-orders/staff-orders.module.js';
+import { WorkspaceModule } from './workspace/workspace.module.js';
 
 @Module({
   imports: [
@@ -54,6 +55,7 @@ import { StaffOrdersModule } from './staff-orders/staff-orders.module.js';
     NotificationsModule,
     PhotosModule,
     StaffOrdersModule,
+    WorkspaceModule,
   ],
   controllers: [AppController],
   providers: [

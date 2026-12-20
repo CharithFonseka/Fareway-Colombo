@@ -40,6 +40,7 @@ describe('customer READY previews', () => {
             ...priceFields(),
         };
         const prisma = {
+            tax_rate: { findFirst: vi.fn().mockResolvedValue({ id, percent: new Prisma.Decimal(10) }) },
             qr_code: { findUnique: vi.fn().mockResolvedValue({
                 id, qr_kind: 'ROOM', room_id: id, revoked_at: null,
             }) },
@@ -84,6 +85,7 @@ describe('customer READY previews', () => {
             ...priceFields(),
         };
         const prisma = {
+            tax_rate: { findFirst: vi.fn().mockResolvedValue({ id, percent: new Prisma.Decimal(10) }) },
             laundry_order: { findUnique: vi.fn().mockResolvedValue(order) },
         } as unknown as PrismaService;
         const orders = new WalkInOrdersService(prisma);
