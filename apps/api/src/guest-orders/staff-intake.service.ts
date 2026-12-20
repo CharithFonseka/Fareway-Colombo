@@ -137,7 +137,7 @@ export class StaffIntakeService {
             where: {
                 ...(status === 'ALL' ? {} : { status }),
                 OR: supportedOrderWhere,
-                ...(role === 'ROOM_BOY' ? { intake_staff_id: actor.id } : {}),
+                ...(role === 'ROOM_BOY' ? { intake_staff_id: actor.id } : { AND: [{ OR: [{ guest_stay_id: null }, { intake_staff_id: actor.id }] }] }),
             },
             select: {
                 id: true,
@@ -197,7 +197,7 @@ export class StaffIntakeService {
         if (
             !order ||
             !isSupportedIntakeOrder(order) ||
-            (role === 'ROOM_BOY' && order.intake_staff_id !== actor.id)
+            ((role === 'ROOM_BOY' || order.guest_stay_id !== null) && order.intake_staff_id !== actor.id)
         ) {
             throw new NotFoundException('Order not found');
         }
@@ -237,7 +237,7 @@ export class StaffIntakeService {
                     if (
                         !order ||
                         !isSupportedIntakeOrder(order) ||
-                        (role === 'ROOM_BOY' && order.intake_staff_id !== actor.id)
+                        ((role === 'ROOM_BOY' || order.guest_stay_id !== null) && order.intake_staff_id !== actor.id)
                     ) {
                         throw new NotFoundException('Order not found');
                     }

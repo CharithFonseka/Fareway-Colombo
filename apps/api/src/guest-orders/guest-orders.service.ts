@@ -12,7 +12,8 @@ import { PasswordHasher } from '@nestjs/authentication';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
-import { calculateReadyPreview } from '../billing/ready-preview.js';
+import { readReadyEstimate } from '../billing/ready-preview.js';
+import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import type {
     GuestAccessInput,
     SubmitGuestOrderInput,
@@ -379,7 +380,7 @@ export class GuestOrdersService {
             orderBy: { submitted_at: 'desc' },
         });
 
-        return orders.map((order) => ({
+        return Promise.all(orders.map(async (order) => ({
             id: order.id,
             order_ref: order.order_ref,
             status: order.status,
@@ -395,9 +396,9 @@ export class GuestOrdersService {
                 unit_price_lkr: item.unit_price_lkr,
             })),
             ...(order.status === 'READY'
-                ? { pricePreview: calculateReadyPreview(order) }
+                ? { pricePreview: await readReadyEstimate(this.prisma, order) }
                 : {}),
-        }));
+        })));
     }
 
     async cancel(orderId: string, input: GuestAccessInput) {
@@ -481,6 +482,7 @@ export class GuestOrdersService {
                             },
                         });
                     }
+                    await queueCustomerOrderNotification(tx, orderId, 'CANCELLED');
                     await tx.audit_event.create({
                         data: {
                             actor_staff_id: null,

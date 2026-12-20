@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const issueSchema = z
+export const issueSchema = z
     .strictObject({
         type: z.enum(['DAMAGED', 'STAINED', 'MISSING', 'OTHER']),
         note: z.string().trim().min(1).max(500),

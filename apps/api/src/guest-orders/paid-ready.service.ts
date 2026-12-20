@@ -7,7 +7,7 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
-import { calculateReadyPreview } from '../billing/ready-preview.js';
+import { readReadyEstimate } from '../billing/ready-preview.js';
 import {
     queueCustomerOrderNotification,
 } from '../notifications/order-notification.js';
@@ -131,7 +131,7 @@ export class PaidReadyService {
                         throw new ConflictException('Paid order is not processing');
                     }
                     assertPaidReady(order);
-                    const preview = calculateReadyPreview(order);
+                    const preview = await readReadyEstimate(tx, order);
 
                     const updated = await tx.laundry_order.updateMany({
                         where: {
@@ -218,7 +218,7 @@ export class PaidReadyService {
             orderId,
             orderRef: order.order_ref,
             status: 'READY' as const,
-            pricePreview: calculateReadyPreview(order),
+            pricePreview: await readReadyEstimate(this.prisma, order),
         };
     }
 }

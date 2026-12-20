@@ -10,7 +10,7 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
-import { calculateReadyPreview } from '../billing/ready-preview.js';
+import { readReadyEstimate } from '../billing/ready-preview.js';
 import { createWalkInTracking } from '../notifications/tracking-link.js';
 import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import type {
@@ -344,7 +344,7 @@ export class WalkInOrdersService {
                 verified_qty: item.verified_qty,
             })),
             ...(order.status === 'READY'
-                ? { pricePreview: calculateReadyPreview(order) }
+                ? { pricePreview: await readReadyEstimate(this.prisma, order) }
                 : {}),
         };
     }

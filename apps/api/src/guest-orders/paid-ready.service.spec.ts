@@ -55,6 +55,7 @@ describe('paid READY transition', () => {
 
     it('updates the status and records the event, notification, and audit together', async () => {
         const tx = {
+            tax_rate: { findFirst: vi.fn().mockResolvedValue({ id, percent: new Prisma.Decimal(10) }) },
             staff_user: { findUnique: vi.fn().mockResolvedValue({ role: 'LAUNDRY_STAFF', is_active: true }) },
             laundry_order: {
                 findUnique: vi.fn().mockResolvedValue(readyOrder()),
@@ -71,7 +72,7 @@ describe('paid READY transition', () => {
 
         expect(result).toMatchObject({
             status: 'READY',
-            pricePreview: { totalBeforeTaxAdjustmentLkr: '750.00' },
+            pricePreview: { totalBeforeTaxAdjustmentLkr: '750.00', estimatedTaxLkr: '75.00', estimatedTotalLkr: '825.00' },
         });
         expect(tx.laundry_order.updateMany).toHaveBeenCalledWith({
             where: {
@@ -108,6 +109,7 @@ describe('paid READY transition', () => {
 
     it('does not create events when the status update loses a race', async () => {
         const tx = {
+            tax_rate: { findFirst: vi.fn().mockResolvedValue(null) },
             staff_user: { findUnique: vi.fn().mockResolvedValue({ role: 'LAUNDRY_STAFF', is_active: true }) },
             laundry_order: {
                 findUnique: vi.fn().mockResolvedValue(readyOrder()),

@@ -45,17 +45,20 @@ export class PhotosController {
             where: { id: itemId, order_id: orderId },
             select: {
                 laundry_order: {
-                    select: { status: true, intake_staff_id: true, guest_stay_id: true },
+                    select: { status: true, intake_staff_id: true, guest_stay_id: true, processing_staff_id: true },
                 },
             },
         });
         const order = item?.laundry_order;
 
         if (
-            !staff?.is_active || !order || order.status !== 'REQUESTED' ||
+            !staff?.is_active || !order ||
             !(
-                (staff.role === 'ROOM_BOY' && order.intake_staff_id === actor.id) ||
-                (staff.role === 'CASHIER' && (order.intake_staff_id === actor.id || !order.guest_stay_id))
+                (order.status === 'REQUESTED' && (
+                    (staff.role === 'ROOM_BOY' && order.intake_staff_id === actor.id) ||
+                    (staff.role === 'CASHIER' && (order.intake_staff_id === actor.id || !order.guest_stay_id))
+                )) ||
+                (order.status === 'PROCESSING' && staff.role === 'LAUNDRY_STAFF' && order.processing_staff_id === actor.id)
             )
         ) {
             throw new NotFoundException('Upload unavailable');

@@ -9,6 +9,9 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { isSupportedOrder, supportedOrderWhere } from './order-channel.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
+import { PhotoStorageService } from '../photos/photo-storage.service.js';
+import type { issueSchema } from './staff-intake.schemas.js';
+import type { z } from 'zod';
 import {
     queueCustomerOrderNotification,
 } from '../notifications/order-notification.js';
@@ -59,7 +62,31 @@ export function isSupportedProcessingOrder(order: {
 
 @Injectable()
 export class ProcessingService {
-    constructor(private readonly prisma: PrismaService) {}
+    constructor(private readonly prisma: PrismaService, private readonly photos: PhotoStorageService) {}
+
+    async logIssue(actor: StaffPrincipal, orderId: string, itemId: string, input: z.infer<typeof issueSchema>) {
+        try {
+            return await this.prisma.$transaction(async tx => {
+                const role = await this.requireProcessingRole(tx, actor.id);
+                if (role !== 'LAUNDRY_STAFF') throw new ForbiddenException('Laundry staff required');
+                const item = await tx.order_item.findFirst({
+                    where: { id: itemId, order_id: orderId, laundry_order: { status: 'PROCESSING', processing_staff_id: actor.id } },
+                    select: { id: true },
+                });
+                if (!item) throw new NotFoundException('Assigned processing item unavailable');
+                if (input.photoObjectKey) await this.photos.assertUploaded(orderId, itemId, input.photoObjectKey);
+                const issue = await tx.item_issue.create({ data: {
+                    order_item_id: itemId, issue_type: input.type, note: input.note,
+                    photo_object_key: input.photoObjectKey, reported_by_staff_id: actor.id,
+                }, select: { id: true, issue_type: true, note: true, reported_at: true } });
+                await tx.audit_event.create({ data: {
+                    actor_staff_id: actor.id, entity_name: 'item_issue', entity_id: issue.id,
+                    action: 'REPORT_PROCESSING_ITEM_ISSUE', details: { orderId, itemId, issueType: input.type },
+                } });
+                return issue;
+            }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        } catch (error) { rethrowWriteConflict(error); }
+    }
 
     private async requireProcessingRole(
         tx: Prisma.TransactionClient,

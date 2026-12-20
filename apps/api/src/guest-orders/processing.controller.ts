@@ -12,6 +12,8 @@ import { Can } from '@nestjs/authorization';
 import { StaffPolicy } from '../auth/staff.policy.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { ProcessingService } from './processing.service.js';
+import { issueSchema } from './staff-intake.schemas.js';
+import type { z } from 'zod';
 import {
     assignProcessingSchema,
     resolveIssueSchema,
@@ -59,6 +61,15 @@ export class ProcessingController {
         @Body({ schema: resolveIssueSchema }) input: ResolveIssueInput,
     ) {
         return this.processing.resolveIssue(actor, id, issueId, input);
+    }
+
+    @Post(':id/items/:itemId/issues')
+    @Can(StaffPolicy, 'staff')
+    logIssue(@CurrentUser() actor: StaffPrincipal,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Param('itemId', ParseUUIDPipe) itemId: string,
+        @Body({ schema: issueSchema }) input: z.infer<typeof issueSchema>) {
+        return this.processing.logIssue(actor, id, itemId, input);
     }
 
     @Post(':id/items/:itemId/free-return')
