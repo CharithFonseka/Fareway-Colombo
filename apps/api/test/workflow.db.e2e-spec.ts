@@ -191,7 +191,73 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                     },
                 ],
             };
-            async function ready(orderId: string, intakeAuth: string, freeReturn = false) {
+            const qrContext = await http
+                .post('/ordering/qr')
+                .send({ qrToken })
+                .expect(201);
+            expect(qrContext.body.customerTypes).toEqual([
+                'WALK_IN',
+                'CORPORATE',
+            ]);
+            await http
+                .post('/ordering/corporate-identity')
+                .send({ qrToken, registeredEmail: account.registered_email })
+                .expect(201, { valid: true });
+            await http
+                .post('/ordering/corporate-identity')
+                .send({ qrToken, registeredEmail: 'unknown@example.test' })
+                .expect(404);
+            const quote = await http
+                .post('/ordering/quote')
+                .send({ ...input, qrToken, customerType: 'WALK_IN' })
+                .expect(201);
+            expect(quote.body.totalLkr).toBe('550.00');
+            const contractQuote = await http
+                .post('/staff/workspace/quote')
+                .set('Authorization', cashierAuth)
+                .send({
+                    ...input,
+                    customerType: 'CORPORATE',
+                    corporateAccountId: account.id,
+                })
+                .expect(201);
+            expect(contractQuote.body.totalLkr).toBe('550.00');
+            await http
+                .post('/ordering/quote')
+                .send({ ...input, qrToken, customerType: 'GUEST' })
+                .expect(400);
+            const assigned = await http
+                .get('/staff/workspace/assigned-stays')
+                .set('Authorization', roomAuth)
+                .expect(200);
+            expect(
+                assigned.body.map((entry: { id: string }) => entry.id),
+            ).toContain(stay.id);
+            await http
+                .get('/staff/workspace/dashboard')
+                .set('Authorization', cashierAuth)
+                .expect(403);
+            await http
+                .get('/staff/workspace/dashboard')
+                .set('Authorization', adminAuth)
+                .expect(200);
+            await http
+                .get('/staff/workspace/qr-codes')
+                .set('Authorization', adminAuth)
+                .expect(200);
+            await http
+                .get('/staff/workspace/audit')
+                .set('Authorization', adminAuth)
+                .expect(200);
+            await http
+                .get('/staff/workspace/notification-delivery')
+                .set('Authorization', adminAuth)
+                .expect(200);
+            async function ready(
+                orderId: string,
+                intakeAuth: string,
+                freeReturn = false,
+            ) {
                 const line = await prisma.order_item.findFirstOrThrow({
                     where: { order_id: orderId },
                 });
@@ -212,8 +278,30 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                     .set('Authorization', laundryAuth)
                     .expect(201);
                 if (freeReturn) {
+                    const logged = await http
+                        .post(
+                            `/staff/processing/orders/${orderId}/items/${line.id}/issues`,
+                        )
+                        .set('Authorization', laundryAuth)
+                        .send({ type: 'OTHER', note: 'Test issue' })
+                        .expect(201);
                     await http
-                        .post(`/staff/processing/orders/${orderId}/items/${line.id}/free-return`)
+                        .post(`/staff/processing/orders/${orderId}/ready`)
+                        .set('Authorization', laundryAuth)
+                        .expect(409);
+                    await http
+                        .post(
+                            `/staff/processing/orders/${orderId}/issues/${logged.body.id}/resolve`,
+                        )
+                        .set('Authorization', laundryAuth)
+                        .send({ resolutionNote: 'Test resolution' })
+                        .expect(201);
+                }
+                if (freeReturn) {
+                    await http
+                        .post(
+                            `/staff/processing/orders/${orderId}/items/${line.id}/free-return`,
+                        )
                         .set('Authorization', laundryAuth)
                         .send({ reason: 'Test free return' })
                         .expect(201);
@@ -232,6 +320,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 .set('Authorization', roomAuth)
                 .send({ ...input, guestStayId: stay.id })
                 .expect(201);
+            await http
+                .get(`/staff/workspace/orders/${guestOrder.body.orderId}`)
+                .set('Authorization', laundryAuth)
+                .expect(404);
+            const guestQueue = await http
+                .get('/staff/workspace/orders?status=REQUESTED')
+                .set('Authorization', roomAuth)
+                .expect(200);
+            expect(guestQueue.body.total).toBe(1);
             await http
                 .patch(`/hotel/stays/${stay.id}/check-out`)
                 .set('Authorization', adminAuth)
@@ -280,7 +377,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 .expect(201);
             const handoff = await ready(walkIn.body.orderId, cashierAuth);
             await http
-                .post(`/staff/billing/orders/${walkIn.body.orderId}/request-approval`)
+                .post(
+                    `/staff/billing/orders/${walkIn.body.orderId}/request-approval`,
+                )
                 .set('Authorization', roomAuth)
                 .expect(404);
             await http
@@ -318,6 +417,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             expect(collect.body.taxLkr).toBe('50.00');
             expect(collect.body.payableLkr).toBe('500.00');
             expect(collect.body.paymentIds).toHaveLength(2);
+            const invoiceLookup = await http
+                .get(`/staff/workspace/invoices/${collect.body.invoiceId}`)
+                .set('Authorization', cashierAuth)
+                .expect(200);
+            expect(invoiceLookup.body.payment).toHaveLength(2);
+            expect(invoiceLookup.body).not.toHaveProperty('access_token_hash');
             expect(
                 await prisma.payment.count({
                     where: { id: { in: collect.body.paymentIds } },
@@ -327,9 +432,17 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             const freeOrder = await http
                 .post('/staff/orders/walk-in')
                 .set('Authorization', cashierAuth)
-                .send({ ...input, name: 'Test walk-in', mobile: '+94771234567' })
+                .send({
+                    ...input,
+                    name: 'Test walk-in',
+                    mobile: '+94771234567',
+                })
                 .expect(201);
-            const freeHandoff = await ready(freeOrder.body.orderId, cashierAuth, true);
+            const freeHandoff = await ready(
+                freeOrder.body.orderId,
+                cashierAuth,
+                true,
+            );
             const freeInvoice = await http
                 .post(`/staff/walk-in/orders/${freeOrder.body.orderId}/collect`)
                 .set('Authorization', cashierAuth)
@@ -340,7 +453,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             const statement = await http
                 .post('/staff/billing/consolidated-bill')
                 .set('Authorization', cashierAuth)
-                .send({ invoiceIds: [collect.body.invoiceId, freeInvoice.body.invoiceId] })
+                .send({
+                    invoiceIds: [
+                        collect.body.invoiceId,
+                        freeInvoice.body.invoiceId,
+                    ],
+                })
                 .expect(201);
             expect(statement.body.totalLkr).toBe('500.00');
             expect(statement.body.outstandingLkr).toBe('0.00');
@@ -389,23 +507,38 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
 
             const date = colomboBusinessDate(new Date());
             const day = date.toISOString().slice(0, 10);
-            await prisma.day_end_close.create({ data: {
-                business_date: date,
-                opening_float_lkr: 0,
-                expected_cash_lkr: 200,
-                counted_cash_lkr: 200,
-                status: 'CLOSED',
-                approved_by_staff_id: admin.id,
-                closed_at: new Date(),
-            } });
-            const report = await http.post('/staff/reports/custom')
+            await prisma.day_end_close.create({
+                data: {
+                    business_date: date,
+                    opening_float_lkr: 0,
+                    expected_cash_lkr: 200,
+                    counted_cash_lkr: 200,
+                    status: 'CLOSED',
+                    approved_by_staff_id: admin.id,
+                    closed_at: new Date(),
+                },
+            });
+            const report = await http
+                .post('/staff/reports/custom')
                 .set('Authorization', adminAuth)
-                .send({ from: day, to: day, dataset: 'payments', columns: ['method', 'amountLkr'], filters: [{ column: 'method', value: 'CASH' }] })
+                .send({
+                    from: day,
+                    to: day,
+                    dataset: 'payments',
+                    columns: ['method', 'amountLkr'],
+                    filters: [{ column: 'method', value: 'CASH' }],
+                })
                 .expect(201);
             expect(report.body.rows).toEqual([['CASH', '200.00']]);
-            await http.post('/staff/reports/custom')
+            await http
+                .post('/staff/reports/custom')
                 .set('Authorization', adminAuth)
-                .send({ from: day, to: day, dataset: 'payments', columns: ['card_last4'] })
+                .send({
+                    from: day,
+                    to: day,
+                    dataset: 'payments',
+                    columns: ['card_last4'],
+                })
                 .expect(400);
         }, 30_000);
     },

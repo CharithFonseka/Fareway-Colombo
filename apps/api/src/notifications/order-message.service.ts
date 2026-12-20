@@ -20,6 +20,7 @@ export const orderMessages = {
         'Your laundry has been delivered.',
     CUSTOMER_ORDER_COLLECTED:
         'Your laundry has been collected.',
+    CUSTOMER_ORDER_CANCELLED: 'Your laundry request has been cancelled.',
     CUSTOMER_ORDER_INVOICE_GENERATED: 'Your laundry invoice has been generated.',
     CUSTOMER_ORDER_TRACKING_LINK: 'Track your laundry order using this link:',
 } as const;

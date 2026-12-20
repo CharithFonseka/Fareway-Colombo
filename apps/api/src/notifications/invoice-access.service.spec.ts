@@ -68,6 +68,20 @@ function makePrisma(invoice: ReturnType<typeof makeInvoice> | null) {
 }
 
 describe('InvoiceAccessService', () => {
+    it('scopes an invoice selected from history to the company authorized by the link', async () => {
+        const customerId = 'company-a';
+        const access = { ...makeInvoice(), customer_id: customerId };
+        const invoice = { ...makeInvoice(), invoice_no: 'FWI-CORP-200' };
+        const tx = { invoice: {
+            findUnique: vi.fn().mockResolvedValue(access),
+            findFirst: vi.fn().mockResolvedValueOnce(invoice).mockResolvedValueOnce(null),
+        } };
+        const prisma = { $transaction: vi.fn(async (work: (db: typeof tx) => Promise<unknown>) => work(tx)) } as unknown as PrismaService;
+        const service = new InvoiceAccessService(prisma);
+        await expect(service.viewForAccount(token, 'FWI-CORP-200')).resolves.toMatchObject({ invoiceNo: 'FWI-CORP-200' });
+        expect(tx.invoice.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: { invoice_no: 'FWI-CORP-200', customer_id: customerId, invoice_type: 'CORPORATE' } }));
+        await expect(service.viewForAccount(token, 'OTHER-COMPANY')).rejects.toThrow(UnauthorizedException);
+    });
     it('rejects invalid or unknown tokens', async () => {
         const { prisma, findUnique } = makePrisma(null);
 

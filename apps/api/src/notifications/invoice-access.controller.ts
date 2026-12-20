@@ -12,6 +12,7 @@ import { InvoiceAccessService } from './invoice-access.service.js';
 const invoiceAccessSchema = z.strictObject({
     token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
+const invoiceViewSchema = invoiceAccessSchema.extend({ invoiceNo: z.string().trim().min(1).max(30).optional() });
 
 type InvoiceAccessInput = z.infer<typeof invoiceAccessSchema>;
 
@@ -24,10 +25,10 @@ export class InvoiceAccessController {
     @Header('Cache-Control', 'no-store')
     @Throttle({ default: { limit: 5, ttl: 60_000 } })
     view(
-        @Body({ schema: invoiceAccessSchema })
-        input: InvoiceAccessInput,
+        @Body({ schema: invoiceViewSchema })
+        input: z.infer<typeof invoiceViewSchema>,
     ) {
-        return this.access.view(input.token);
+        return input.invoiceNo ? this.access.viewForAccount(input.token, input.invoiceNo) : this.access.view(input.token);
     }
 
     @Post('history')

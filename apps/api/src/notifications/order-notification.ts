@@ -6,6 +6,7 @@ export type CustomerOrderEvent =
     | 'READY'
     | 'DELIVERED'
     | 'COLLECTED'
+    | 'CANCELLED'
     | 'INVOICE_GENERATED'
     | 'TRACKING_LINK';
 
