@@ -7,6 +7,7 @@ import {
     staffModules,
 } from '../../auth/navigation'
 import { Card } from '../../components/Card'
+import { Dashboard } from './Operations'
 
 export function StaffHomePage() {
     const { state } = useAuth()
@@ -16,6 +17,7 @@ export function StaffHomePage() {
     }
 
     const { user } = state
+    if (user.role === 'ADMIN') return <Dashboard />
 
     const modules = staffModules.filter((module) =>
         canAccessModule(user, module),

@@ -12,6 +12,7 @@ export interface StaffModule {
 }
 
 export const staffModules: StaffModule[] = [
+    { path: 'orders', title: 'Orders', roles: ['ADMIN'] },
     {
         path: 'team',
         title: 'Staff Management',

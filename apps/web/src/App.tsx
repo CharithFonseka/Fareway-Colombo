@@ -21,6 +21,7 @@ import { StaffHomePage } from './pages/staff/StaffHomePage'
 import { StaffModulePage } from './pages/staff/StaffModulePage'
 
 import './App.css'
+import { Orders } from './pages/staff/Operations'
 
 function App() {
   return (
@@ -109,12 +110,12 @@ function App() {
               {staffModules.map((module) => (
                 <Route
                   key={module.path}
-                  path={module.path}
+                  path={module.path === 'orders' ? 'orders/:id?' : module.path}
                   element={
                     <RequireModule module={module}>
-                      <StaffModulePage
-                        title={module.title}
-                      />
+                      {module.path === 'orders'
+                        ? <Orders />
+                        : <StaffModulePage title={module.title} />}
                     </RequireModule>
                   }
                 />
