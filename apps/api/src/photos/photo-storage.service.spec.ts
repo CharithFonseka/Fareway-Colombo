@@ -8,6 +8,21 @@ const itemId = '22222222-2222-4222-8222-222222222222';
 const key = `laundry-photos/${orderId}/${itemId}/33333333-3333-4333-8333-333333333333`;
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
+type PhotoCommand = PutObjectCommand | HeadObjectCommand | GetObjectCommand;
+type PhotoResponse = {
+    ContentType?: string;
+    ContentLength?: number;
+    Body?: { transformToByteArray: () => Promise<Uint8Array> };
+};
+
+function spyOnPhotoSend() {
+    // The service uses the promise overload of S3Client.send exclusively.
+    const prototype = S3Client.prototype as unknown as {
+        send(command: PhotoCommand): Promise<PhotoResponse>;
+    };
+    return vi.spyOn(prototype, 'send');
+}
+
 describe('private photo storage', () => {
     let service: PhotoStorageService;
 
@@ -26,7 +41,7 @@ describe('private photo storage', () => {
     });
 
     it('rejects empty, oversized and unsupported uploads before contacting storage', async () => {
-        const send = vi.spyOn(S3Client.prototype, 'send');
+        const send = spyOnPhotoSend();
         for (const bytes of [Buffer.alloc(0), Buffer.alloc(MAX_PHOTO_SIZE + 1), Buffer.from('not an image')]) {
             await expect(service.upload(orderId, itemId, bytes)).rejects.toThrow(BadRequestException);
         }
@@ -34,7 +49,7 @@ describe('private photo storage', () => {
     });
 
     it('uploads with an item-specific private storage key and detected content type', async () => {
-        const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({});
+        const send = spyOnPhotoSend().mockResolvedValue({});
         const uploaded = await service.upload(orderId, itemId, jpeg);
         expect(uploaded.photoObjectKey).toMatch(new RegExp(`^laundry-photos/${orderId}/${itemId}/[0-9a-f-]{36}$`));
         const command = send.mock.calls[0][0] as PutObjectCommand;
@@ -47,14 +62,14 @@ describe('private photo storage', () => {
     });
 
     it('rejects unrelated or malformed item keys before contacting storage', async () => {
-        const send = vi.spyOn(S3Client.prototype, 'send');
+        const send = spyOnPhotoSend();
         await expect(service.assertUploaded(orderId, 'different-item', key)).rejects.toThrow(BadRequestException);
         await expect(service.download(orderId, itemId, `${key}/extra`)).rejects.toThrow(BadRequestException);
         expect(send).not.toHaveBeenCalled();
     });
 
     it('requires a stored photo to exist with a supported type and size', async () => {
-        const send = vi.spyOn(S3Client.prototype, 'send')
+        const send = spyOnPhotoSend()
             .mockResolvedValueOnce({ ContentType: 'image/jpeg', ContentLength: jpeg.length })
             .mockResolvedValueOnce({ ContentType: 'text/html', ContentLength: jpeg.length })
             .mockRejectedValueOnce({ $metadata: { httpStatusCode: 404 } });
@@ -66,13 +81,13 @@ describe('private photo storage', () => {
 
     it('reports absent storage configuration without contacting a provider', async () => {
         vi.stubEnv('LAUNDRY_PHOTO_BUCKET', '');
-        const send = vi.spyOn(S3Client.prototype, 'send');
+        const send = spyOnPhotoSend();
         await expect(service.upload(orderId, itemId, jpeg)).rejects.toThrow(ServiceUnavailableException);
         expect(send).not.toHaveBeenCalled();
     });
 
     it('downloads the exact item photo and determines its type from the actual bytes', async () => {
-        const send = vi.spyOn(S3Client.prototype, 'send').mockResolvedValue({
+        const send = spyOnPhotoSend().mockResolvedValue({
             ContentLength: jpeg.length,
             Body: { transformToByteArray: vi.fn().mockResolvedValue(jpeg) },
         });
