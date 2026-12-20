@@ -1,7 +1,12 @@
 import { Link, Outlet } from 'react-router-dom'
 import { ApiStatus } from '../components/ApiStatus'
+import { useAuth } from '../auth/AuthProvider'
 
 export function MainLayout() {
+    const { state } = useAuth()
+
+    const signedIn = state.status === 'signed-in'
+
     return (
         <div className="app-shell">
             <header className="header">
@@ -12,10 +17,12 @@ export function MainLayout() {
 
                 <nav aria-label="Main navigation">
                     <Link
-                        to="/staff/login"
+                        to={signedIn ? '/staff' : '/staff/login'}
                         className="button button--primary"
                     >
-                        Staff Login
+                        {signedIn
+                            ? 'Staff Workspace'
+                            : 'Staff Login'}
                     </Link>
                 </nav>
             </header>

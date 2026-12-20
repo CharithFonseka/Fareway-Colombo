@@ -4,89 +4,132 @@ import {
   Routes,
 } from 'react-router-dom'
 
+import { AuthProvider } from './auth/AuthProvider'
+import {
+  RequireStaff,
+  RequireModule,
+} from './auth/RequireStaff'
+import { staffModules } from './auth/navigation'
+
 import { MainLayout } from './layouts/MainLayout'
+import { StaffLayout } from './layouts/StaffLayout'
+
 import { HomePage } from './pages/HomePage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
+import { LoginPage } from './pages/staff/LoginPage'
+import { StaffHomePage } from './pages/staff/StaffHomePage'
+import { StaffModulePage } from './pages/staff/StaffModulePage'
+
 import './App.css'
 
 function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route element={<MainLayout />}>
-          <Route index element={<HomePage />} />
+      <AuthProvider>
+        <Routes>
+          <Route element={<MainLayout />}>
+            <Route index element={<HomePage />} />
+
+            <Route
+              path="staff/login"
+              element={<LoginPage />}
+            />
+
+            <Route
+              path="guest/order"
+              element={
+                <PlaceholderPage
+                  title="Guest Laundry"
+                  description="Guest ordering will be available soon."
+                />
+              }
+            />
+
+            <Route
+              path="walk-in/order"
+              element={
+                <PlaceholderPage
+                  title="Walk-in Laundry"
+                  description="Walk-in ordering will be available soon."
+                />
+              }
+            />
+
+            <Route
+              path="corporate/order"
+              element={
+                <PlaceholderPage
+                  title="Corporate Laundry"
+                  description="Corporate ordering will be available soon."
+                />
+              }
+            />
+
+            <Route
+              path="walk-in/track"
+              element={
+                <PlaceholderPage
+                  title="Track Your Order"
+                  description="Order tracking will be available soon."
+                />
+              }
+            />
+
+            <Route
+              path="corporate/invoice"
+              element={
+                <PlaceholderPage
+                  title="Corporate Invoice"
+                  description="Secure invoice viewing will be available soon."
+                />
+              }
+            />
+
+            <Route
+              path="*"
+              element={
+                <PlaceholderPage
+                  title="Page Not Found"
+                  description="The requested page could not be found."
+                />
+              }
+            />
+          </Route>
 
           <Route
-            path="staff/login"
-            element={
-              <PlaceholderPage
-                title="Staff Login"
-                description="Staff authentication is coming in Phase 2."
+            path="staff"
+            element={<RequireStaff />}
+          >
+            <Route element={<StaffLayout />}>
+              <Route
+                index
+                element={<StaffHomePage />}
               />
-            }
-          />
 
-          <Route
-            path="guest/order"
-            element={
-              <PlaceholderPage
-                title="Guest Laundry"
-                description="Guest ordering through room QR codes will be available soon."
-              />
-            }
-          />
+              {staffModules.map((module) => (
+                <Route
+                  key={module.path}
+                  path={module.path}
+                  element={
+                    <RequireModule module={module}>
+                      <StaffModulePage
+                        title={module.title}
+                      />
+                    </RequireModule>
+                  }
+                />
+              ))}
 
-          <Route
-            path="walk-in/order"
-            element={
-              <PlaceholderPage
-                title="Walk-in Laundry"
-                description="Walk-in ordering will be available soon."
+              <Route
+                path="*"
+                element={
+                  <StaffModulePage title="Page Not Found" />
+                }
               />
-            }
-          />
-
-          <Route
-            path="corporate/order"
-            element={
-              <PlaceholderPage
-                title="Corporate Laundry"
-                description="Corporate ordering will be available soon."
-              />
-            }
-          />
-
-          <Route
-            path="walk-in/track"
-            element={
-              <PlaceholderPage
-                title="Track Your Order"
-                description="Order tracking will be available soon."
-              />
-            }
-          />
-
-          <Route
-            path="corporate/invoice"
-            element={
-              <PlaceholderPage
-                title="Corporate Invoice"
-                description="Secure invoice viewing will be available soon."
-              />
-            }
-          />
-
-          <Route
-            path="*"
-            element={
-              <PlaceholderPage
-                title="Page Not Found"
-                description="The requested page could not be found."
-              />
-            }
-          />
-        </Route>
-      </Routes>
+            </Route>
+          </Route>
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   )
 }
