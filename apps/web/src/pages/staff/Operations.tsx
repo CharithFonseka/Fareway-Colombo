@@ -2,6 +2,10 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError } from '../../api/client'
 import { useAuth } from '../../auth/AuthProvider'
+import { OrderStatusBadge } from '../../components/OrderStatusBadge'
+import { DataTable } from '../../components/DataTable'
+import { Button } from '../../components/Button'
+import { FeedbackState } from '../../components/FeedbackState'
 import './operations.css'
 
 interface Summary {
@@ -53,7 +57,7 @@ function label(value: string) {
 function Workspace<T>({ path, children }: { path: string, children: (data: T) => ReactNode }) {
     const { request } = useAuth()
     const [attempt, retry] = useState(0)
-    const [result, setResult] = useState<{ data: T } | { error: string }>()
+    const [result, setResult] = useState<{ data: T } | { error: string; denied: boolean }>()
 
     useEffect(() => {
         const controller = new AbortController()
@@ -63,24 +67,32 @@ function Workspace<T>({ path, children }: { path: string, children: (data: T) =>
         }).catch(error => {
             if (signal.aborted) return
             const status = error instanceof ApiError ? error.status : 0
-            setResult({ error: status === 403 ? 'Access denied' :
-                status === 404 ? 'Order unavailable' : 'Unable to load workspace data.' })
+            setResult({
+                error: status === 403 ? 'Your session cannot open this workspace.' :
+                    status === 404 ? 'Order unavailable.' : 'Unable to load workspace data.',
+                denied: status === 403 || status === 404,
+            })
         })
         return () => controller.abort()
     }, [path, request, attempt])
 
-    if (!result) return <p role="status">Loading…</p>
-    if ('error' in result) return <div role="alert">{result.error} <button
-        className="button button--secondary" onClick={() => {
+    if (!result) return <FeedbackState kind="loading" title="Loading"
+        description="Fetching workspace data."
+        actions={<Button variant="secondary" disabled>Please wait</Button>} />
+    if ('error' in result) return <FeedbackState
+        kind={result.denied ? 'denied' : 'offline'}
+        title={result.denied ? 'Access denied or unavailable' : 'Unable to load'}
+        description={result.error}
+        actions={<Button onClick={() => {
             setResult(undefined)
-            retry(attempt + 1)
-        }}>Retry</button></div>
+            retry(value => value + 1)
+        }}>Retry</Button>} />
     return children(result.data)
 }
 
 export function Dashboard() {
     return <section className="operations">
-        <header><h1>Operations</h1><Link className="button" to="/staff/orders">View all orders →</Link></header>
+        <header><h1>Operations</h1><Link className="button button--primary" to="/staff/orders">View all orders →</Link></header>
         <Workspace<Summary> path="dashboard">{summary => {
             const counts = new Map(summary.statuses.map(row => [row.status, row._count._all]))
             return <>
@@ -150,17 +162,21 @@ export function Orders() {
                 <option value="">All statuses</option>
                 {active.map(value => <option key={value} value={value}>{label(value)}</option>)}
             </select>
-            <button className="button">Search</button><Link to="/staff/orders">Clear</Link>
+            <Button type="submit">Search</Button><Link to="/staff/orders">Clear</Link>
         </form>
         <Workspace<{ rows: Order[], total: number }> key={path} path={path}>{({ rows, total }) => <>
-            {rows.length ? <div className="order-panel"><table>
+            {rows.length ? <div className="order-panel"><DataTable caption="Order oversight">
                 <thead><tr><th>Order</th><th>Customer</th><th>Tier</th><th>Status</th><th>Due · Colombo</th></tr></thead>
                 <tbody>{rows.map(order => <tr key={order.id}>
                     <td><Link to={'/staff/orders/' + order.id + suffix}>{order.order_ref}</Link></td>
                     <td>{customer(order)}</td><td>{order.service_tier?.name ?? '—'}</td>
-                    <td>{label(order.status)}</td><td><Due order={order}/></td>
+                    <td>
+                        <OrderStatusBadge status={order.status} />
+                    </td><td><Due order={order}/></td>
                 </tr>)}</tbody>
-            </table></div> : <p>No orders found on this page.</p>}
+            </DataTable></div> : <FeedbackState kind="empty" title="No matching results"
+                description="Try changing the filters."
+                actions={<Link to="/staff/orders" className="button button--primary">Clear filters</Link>} />}
             <footer>
                 {start > 0 && <Link to={'?'+ new URLSearchParams({...Object.fromEntries(query), offset: String(Math.max(0, start-pageSize))})}>← Previous</Link>}
                 <span>{rows.length > 0 && (start+1) + '–' + (start+rows.length) + ' of '}{total} orders</span>
@@ -172,11 +188,12 @@ export function Orders() {
 
 function OrderDetail({ order }: { order: Detail }) {
     return <>
-        <h1>{order.order_ref} · {label(order.status)}</h1>
+        <h1>{order.order_ref}</h1>
+        <div><OrderStatusBadge status={order.status} /></div>
         <p>{customer(order)} · {order.service_tier?.name ?? label(order.source)}</p>
         <p>Submitted {clock.format(new Date(order.submitted_at))} · Due <Due order={order}/> (Colombo)</p>
         <h2>Items</h2>
-        <div className="order-panel"><table>
+        <div className="order-panel"><DataTable caption="Order items">
             <thead><tr><th>Item and service</th><th>Declared</th><th>Verified</th><th>Handoff</th></tr></thead>
             <tbody>{order.order_item.map(item => <tr key={item.id}>
                 <td>{item.item_type.name} · {item.service_type.name}{item.is_free && ' · Free'}
@@ -187,7 +204,7 @@ function OrderDetail({ order }: { order: Detail }) {
                 </td>
                 <td>{item.declared_qty}</td><td>{item.verified_qty ?? '—'}</td><td>{item.handoff_qty ?? '—'}</td>
             </tr>)}</tbody>
-        </table></div>
+        </DataTable></div>
         <h2>Status history</h2>
         <ol>{order.order_status_event.map((event, index) => <li key={index}>
             {clock.format(new Date(event.occurred_at))} · {label(event.to_status)} · {label(event.actor_type)}

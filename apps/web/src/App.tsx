@@ -17,6 +17,7 @@ import { StaffLayout } from './layouts/StaffLayout'
 import { HomePage } from './pages/HomePage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 import { LoginPage } from './pages/staff/LoginPage'
+import { AccountPage } from './pages/staff/AccountPage'
 import { StaffHomePage } from './pages/staff/StaffHomePage'
 import { StaffModulePage } from './pages/staff/StaffModulePage'
 
@@ -28,13 +29,9 @@ function App() {
     <BrowserRouter>
       <AuthProvider>
         <Routes>
+          <Route path="staff/login" element={<LoginPage />} />
           <Route element={<MainLayout />}>
             <Route index element={<HomePage />} />
-
-            <Route
-              path="staff/login"
-              element={<LoginPage />}
-            />
 
             <Route
               path="guest/order"
@@ -102,6 +99,7 @@ function App() {
             element={<RequireStaff />}
           >
             <Route element={<StaffLayout />}>
+              <Route path="account" element={<AccountPage />} />
               <Route
                 index
                 element={<StaffHomePage />}
