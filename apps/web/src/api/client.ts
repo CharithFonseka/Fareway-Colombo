@@ -12,7 +12,8 @@ export class ApiError extends Error {
     }
 }
 
-type ApiRequestOptions = RequestInit & {
+export type ApiRequestOptions = RequestInit & {
+    responseType?: 'blob'
     accessToken?: string
 }
 
@@ -20,7 +21,7 @@ export async function apiRequest<T>(
     path: string,
     options: ApiRequestOptions = {},
 ): Promise<T> {
-    const { accessToken, ...requestOptions } = options
+    const { accessToken, responseType, ...requestOptions } = options
     const headers = new Headers(requestOptions.headers)
 
     if (typeof requestOptions.body === 'string') {
@@ -49,6 +50,8 @@ export async function apiRequest<T>(
     if (response.status === 204) {
         return undefined as T
     }
+
+    if (responseType === 'blob') return (await response.blob()) as T
 
     return (await response.json()) as T
 }

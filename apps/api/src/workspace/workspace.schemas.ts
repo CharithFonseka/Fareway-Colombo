@@ -8,6 +8,16 @@ export const searchSchema = z.object({
     status: z.string().trim().max(30).optional(),
 });
 export type SearchInput = z.infer<typeof searchSchema>;
+export const orderSearchSchema = searchSchema.extend({
+    status: z.enum(['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY',
+        'DELIVERED', 'COLLECTED', 'CANCELLED', 'COMPLETED']).optional(),
+    category: z.enum(['GUEST', 'WALK_IN', 'CORPORATE', 'INTERNAL']).optional(),
+    staffId: z.uuid().optional(),
+    tierId: z.uuid().optional(),
+    attention: z.enum(['overdue', 'unassigned', 'approval', 'all']).optional(),
+});
+export type OrderSearchInput = z.infer<typeof orderSearchSchema>;
+
 export const qrSchema = z.strictObject({ qrToken: z.string().min(1).max(128) });
 export const corporateIdentitySchema = qrSchema.extend({
     registeredEmail: corporateEmailSchema,

@@ -9,7 +9,7 @@ import {
 
 import type { ReactNode } from 'react'
 
-import { ApiError, apiRequest } from '../api/client'
+import { ApiError, apiRequest, type ApiRequestOptions } from '../api/client'
 
 import type {
     LoginResponse,
@@ -39,7 +39,7 @@ interface AuthContextValue {
     retry: () => void
     request: <T>(
         path: string,
-        options?: RequestInit,
+        options?: Omit<ApiRequestOptions, 'accessToken'>,
     ) => Promise<T>
 }
 
@@ -264,7 +264,7 @@ export function AuthProvider({
     const request = useCallback(
         async <T,>(
             path: string,
-            options: RequestInit = {},
+            options: Omit<ApiRequestOptions, 'accessToken'> = {},
         ): Promise<T> => {
             const session = activeSession.current
 

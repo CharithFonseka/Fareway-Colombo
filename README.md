@@ -77,6 +77,10 @@ These endpoints complement the existing order and billing mutation endpoints.
 | `POST /corporate/invoices/view` | Secure invoice link, optionally with `invoiceNo` from the same company account. |
 
 Lookup lists accept `offset` and `limit` where paginated; order and invoice lists
-accept `search` and `status`. Quotes are estimates and the server recalculates
+accept `search` and `status`. Orders also support `category`, `staffId`, `tierId`
+and `attention` (overdue, unassigned, approval, all). `COMPLETED` is a read-only
+filter for Delivered and Collected orders. Approval exception filtering is Admin-only.
+The Admin dashboard includes priority order exceptions, pending folio and failed
+notification previews, and current high-value approval review counts. Quotes are estimates and the server recalculates
 the charge during the normal billing transaction. Public corporate ordering
 does not disclose private contract rates based solely on a typed email address.

@@ -19,9 +19,11 @@ import {
     corporateIdentitySchema,
     qrSchema,
     quoteSchema,
+    orderSearchSchema,
     searchSchema,
     staffQuoteSchema,
     type SearchInput,
+    type OrderSearchInput,
 } from './workspace.schemas.js';
 
 @Controller('ordering')
@@ -65,7 +67,7 @@ export class WorkspaceController {
     @Header('Cache-Control', 'no-store')
     orders(
         @CurrentUser() actor: StaffPrincipal,
-        @Query({ schema: searchSchema }) q: SearchInput,
+        @Query({ schema: orderSearchSchema }) q: OrderSearchInput,
     ) {
         return this.workspace.orders(actor, q);
     }

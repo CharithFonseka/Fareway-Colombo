@@ -1,213 +1,171 @@
-import { useEffect, useState, type ReactNode } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { ApiError } from '../../api/client'
-import { useAuth } from '../../auth/AuthProvider'
-import { OrderStatusBadge } from '../../components/OrderStatusBadge'
-import { DataTable } from '../../components/DataTable'
+import { useState } from 'react'
+import { Link } from 'react-router-dom'
+import { Badge } from '../../components/Badge'
 import { Button } from '../../components/Button'
+import { Card } from '../../components/Card'
+import { DataTable } from '../../components/DataTable'
 import { FeedbackState } from '../../components/FeedbackState'
+import { categoryOf, displayLabel, formatDate, formatDateTime, formatDeadline, formatLkr, formatTime, useOperationsQuery, type Category } from './operations-data'
 import './operations.css'
 
-interface Summary {
-    statuses: { status: string, _count: { _all: number } }[]
+export { Orders } from './OrderManagement'
+
+interface DashboardData {
+    statuses: { status: string; _count: { _all: number } }[]
     overdue: number
     unassigned: number
+    processingOverdue: number
+    approvalRequests: number
     pendingFolios: number
     undelivered: number
+    businessDate: string | null
     reportCutoff: string | null
-}
-
-interface Order {
-    id: string
-    order_ref: string
-    status: string
-    source: string
-    is_internal: boolean
-    customer: { name: string } | null
-    guest_stay_laundry_order_guest_stay_idToguest_stay: { room: { room_no: string } } | null
-    service_tier: { name: string } | null
-    due_at: string | null
-    submitted_at: string
-}
-
-interface Detail extends Order {
-    order_item: {
-        id: string
-        item_type: { name: string, handling_note: string | null }
-        service_type: { name: string }
-        declared_qty: number
-        verified_qty: number | null
-        handoff_qty: number | null
-        is_free: boolean
-        item_issue: { id: string, issue_type: string, note: string, resolved_at: string | null }[]
+    updatedAt: string
+    exceptions: {
+        id: string; order_ref: string; status: string; is_internal: boolean; due_at: string | null
+        customer: { customer_type: Category } | null
+        kind: 'overdue' | 'approval' | 'unassigned'
+        staff_user_laundry_order_processing_staff_idTostaff_user: { display_name: string } | null
+        staff_user_laundry_order_intake_staff_idTostaff_user: { display_name: string } | null
     }[]
-    order_status_event: { occurred_at: string, to_status: string, actor_type: string }[]
+    pendingFolioRows: {
+        id: string; status: string; amount_lkr: string; guest_stay: { room: { room_no: string } }
+        invoice_folio_posting_invoice_idToinvoice: { invoice_no: string; invoice_line: { laundry_order: { id: string; order_ref: string } }[] }
+    }[]
+    failedNotificationRows: {
+        id: string; event_name: string; channel: string; attempt_count: number; created_at: string
+        laundry_order: { id: string; order_ref: string } | null
+        invoice: { invoice_no: string } | null
+    }[]
 }
 
-const active = ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY']
-const pageSize = 20
-const clock = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Colombo', dateStyle: 'medium', timeStyle: 'short',
-})
-
-function label(value: string) {
-    return value[0] + value.slice(1).toLowerCase().replaceAll('_', ' ')
-}
-
-function Workspace<T>({ path, children }: { path: string, children: (data: T) => ReactNode }) {
-    const { request } = useAuth()
-    const [attempt, retry] = useState(0)
-    const [result, setResult] = useState<{ data: T } | { error: string; denied: boolean }>()
-
-    useEffect(() => {
-        const controller = new AbortController()
-        const { signal } = controller
-        request<T>('/staff/workspace/' + path, { signal }).then(data => {
-            if (!signal.aborted) setResult({ data })
-        }).catch(error => {
-            if (signal.aborted) return
-            const status = error instanceof ApiError ? error.status : 0
-            setResult({
-                error: status === 403 ? 'Your session cannot open this workspace.' :
-                    status === 404 ? 'Order unavailable.' : 'Unable to load workspace data.',
-                denied: status === 403 || status === 404,
-            })
-        })
-        return () => controller.abort()
-    }, [path, request, attempt])
-
-    if (!result) return <FeedbackState kind="loading" title="Loading"
-        description="Fetching workspace data."
-        actions={<Button variant="secondary" disabled>Please wait</Button>} />
-    if ('error' in result) return <FeedbackState
-        kind={result.denied ? 'denied' : 'offline'}
-        title={result.denied ? 'Access denied or unavailable' : 'Unable to load'}
-        description={result.error}
-        actions={<Button onClick={() => {
-            setResult(undefined)
-            retry(value => value + 1)
-        }}>Retry</Button>} />
-    return children(result.data)
-}
+const exceptionLabels = { overdue: 'Overdue', approval: 'Approval requested', unassigned: 'Awaiting assignment' }
 
 export function Dashboard() {
-    return <section className="operations">
-        <header><h1>Operations</h1><Link className="button button--primary" to="/staff/orders">View all orders →</Link></header>
-        <Workspace<Summary> path="dashboard">{summary => {
-            const counts = new Map(summary.statuses.map(row => [row.status, row._count._all]))
-            return <>
-                <h2>Active orders</h2>
-                <div className="order-counts">{active.map(status =>
-                    <Link key={status} to={'/staff/orders?status=' + status}>
-                        {label(status)} ↗<strong>{counts.get(status) ?? 0}</strong>
-                    </Link>)}</div>
-                <h2>Needs attention</h2>
-                <dl className="order-panel">{Object.entries({
-                    'Overdue orders': summary.overdue,
-                    'Received without an assignee': summary.unassigned,
-                    'Pending folio postings': summary.pendingFolios,
-                    'Undelivered notifications': summary.undelivered,
-                }).map(([name, count]) => <div key={name}><dt>{name}</dt>
-                    <dd className={count ? 'attention' : ''}>{count}</dd></div>)}</dl>
-                <p>Last closed business day · {summary.reportCutoff?.slice(0, 10) ?? 'No closed days yet'}</p>
-            </>
-        }}</Workspace>
-    </section>
+    const { result, reload } = useOperationsQuery<DashboardData>('/staff/workspace/dashboard')
+    const [preview, setPreview] = useState<'orders' | 'folios' | 'notifications'>('orders')
+    const data = result.status === 'success' ? result.data : null
+
+    return (
+        <section className="operations dashboard-page">
+            <header className="operation-heading">
+                <div>
+                    <h1>Operations dashboard</h1>
+                    <p>{data
+                        ? (data.businessDate ? 'Business date: ' + formatDate(data.businessDate) : 'No open business day') + ' · Updated ' + formatTime(data.updatedAt)
+                        : 'Live laundry operations'}</p>
+                </div>
+                <div className="action-group">
+                    <Button variant="secondary" disabled={result.status === 'loading'} onClick={reload}>Refresh</Button>
+                    <Link className="button button--primary" to="/staff/orders?attention=all">Review exceptions</Link>
+                </div>
+            </header>
+            {result.status === 'loading' && <FeedbackState kind="loading" title="Loading" description="Fetching live operations." />}
+            {result.status === 'error' && <FeedbackState kind={result.code === 403 ? 'denied' : 'offline'}
+                title="Unable to load dashboard" description={result.message} actions={<Button onClick={reload}>Retry</Button>} />}
+            {data && <DashboardContent data={data} preview={preview} setPreview={setPreview} />}
+        </section>
+    )
 }
 
-function customer(order: Order) {
-    if (order.is_internal) return 'Internal · Non-billable'
-    const room = order.guest_stay_laundry_order_guest_stay_idToguest_stay?.room.room_no
-    return [order.customer?.name, room && 'Room ' + room].filter(Boolean).join(' · ') || label(order.source)
-}
+function DashboardContent({ data, preview, setPreview }: {
+    data: DashboardData
+    preview: 'orders' | 'folios' | 'notifications'
+    setPreview: (value: 'orders' | 'folios' | 'notifications') => void
+}) {
+    const counts = new Map(data.statuses.map(entry => [entry.status, entry._count._all]))
+    const count = (status: string) => counts.get(status) ?? 0
+    const completed = count('DELIVERED') + count('COLLECTED')
+    const metrics = [
+        { label: 'Requests', status: 'REQUESTED', value: count('REQUESTED'), note: 'Awaiting physical receipt' },
+        { label: 'Received', status: 'RECEIVED', value: count('RECEIVED'), note: data.unassigned + ' unassigned' },
+        { label: 'In processing', status: 'PROCESSING', value: count('PROCESSING'), note: data.processingOverdue + ' overdue' },
+        { label: 'Ready', status: 'READY', value: count('READY'), note: 'Delivery / collection' },
+    ]
+    const workload = [
+        ...metrics.map(metric => ({ ...metric, label: metric.status === 'REQUESTED' ? 'Requested' : displayLabel(metric.status) })),
+        { label: 'Completed', status: 'COMPLETED', value: completed, note: '' },
+    ]
+    const maximum = Math.max(1, ...workload.map(item => item.value))
+    return (
+        <>
+            <div className="metrics-grid">
+                {metrics.map(metric => <Link key={metric.status}
+                    className={'metric-card' + (metric.status === 'READY' ? ' metric-ready' : '')}
+                    to={'/staff/orders?status=' + metric.status}>
+                    <span>{metric.label}</span>
+                    <strong>{metric.value}</strong>
+                    <small>{metric.note}</small>
+                </Link>)}
+            </div>
 
-function Due({ order }: { order: Order }) {
-    if (!order.due_at) return order.status === 'REQUESTED' ? 'Awaiting receipt' : '—'
-    const date = new Date(order.due_at)
-    const late = active.includes(order.status) && order.status !== 'REQUESTED' && date.getTime() < Date.now()
-    return <span className={late ? 'attention' : ''}>{late && 'Overdue · '}{clock.format(date)}</span>
-}
+            <div className="dashboard-grid">
+                <Card title="Order workload">
+                    <div className="workload">
+                        {workload.map(item => <Link key={item.status} className="workload-row"
+                            to={'/staff/orders?status=' + item.status}>
+                            <span>{item.label}</span>
+                            <span className="workload-track" aria-hidden="true">
+                                <span className={item.status === 'READY' || item.status === 'COMPLETED' ? 'workload-fill success' : 'workload-fill'}
+                                    style={{ width: (item.value / maximum * 100) + '%' }} />
+                            </span>
+                            <strong>{item.value}</strong>
+                        </Link>)}
+                    </div>
+                </Card>
 
-export function Orders() {
-    const { id } = useParams()
-    const [params, setParams] = useSearchParams()
-    const search = params.get('search')?.trim().slice(0, 120) || ''
-    const status = params.get('status') || ''
-    const query = new URLSearchParams()
-    if (search) query.set('search', search)
-    if (active.includes(status)) query.set('status', status)
-    const offset = Number(params.get('offset'))
-    const start = Number.isInteger(offset) && offset > 0 && offset <= 1000000 ? offset : 0
-    query.set('offset', String(start))
-    const suffix = '?' + query.toString()
-    const path = 'orders' + suffix + '&limit=' + pageSize
+                <Card title="Needs attention">
+                    <div className="attention-list">
+                        <Link to="/staff/orders?attention=overdue"><span>Overdue orders</span><Badge variant="warning">{data.overdue}</Badge><b aria-hidden="true">→</b></Link>
+                        <Link to="/staff/orders?attention=unassigned"><span>Unassigned orders</span><Badge variant="info">{data.unassigned}</Badge><b aria-hidden="true">→</b></Link>
+                        <Link to="/staff/orders?attention=approval"><span>High-value approvals</span><Badge variant="warning">{data.approvalRequests}</Badge><b aria-hidden="true">→</b></Link>
+                        <button type="button" onClick={() => setPreview('folios')} aria-pressed={preview === 'folios'}><span>Pending folio charges</span><Badge variant="warning">{data.pendingFolios}</Badge><b aria-hidden="true">→</b></button>
+                        <button type="button" onClick={() => setPreview('notifications')} aria-pressed={preview === 'notifications'}><span>Failed notifications</span><Badge variant="danger">{data.undelivered}</Badge><b aria-hidden="true">→</b></button>
+                    </div>
+                </Card>
+            </div>
 
-    if (id) return <section className="operations">
-        <Link to={'/staff/orders' + suffix}>← Back to orders</Link>
-        <Workspace<Detail> key={id} path={'orders/' + encodeURIComponent(id)}>
-            {order => <OrderDetail order={order} />}
-        </Workspace>
-    </section>
-
-    return <section className="operations">
-        <Link to="/staff">← Dashboard</Link>
-        <h1>Orders</h1>
-        <form key={suffix} onSubmit={event => {
-            event.preventDefault()
-            const fields = new FormData(event.currentTarget)
-            setParams({ search: String(fields.get('search')).trim(), status: String(fields.get('status')) })
-        }}>
-            <input aria-label="Search orders" name="search" placeholder="Order, customer, mobile or room" maxLength={120} defaultValue={search}/>
-            <select aria-label="Order status" name="status" defaultValue={query.get('status') || ''}>
-                <option value="">All statuses</option>
-                {active.map(value => <option key={value} value={value}>{label(value)}</option>)}
-            </select>
-            <Button type="submit">Search</Button><Link to="/staff/orders">Clear</Link>
-        </form>
-        <Workspace<{ rows: Order[], total: number }> key={path} path={path}>{({ rows, total }) => <>
-            {rows.length ? <div className="order-panel"><DataTable caption="Order oversight">
-                <thead><tr><th>Order</th><th>Customer</th><th>Tier</th><th>Status</th><th>Due · Colombo</th></tr></thead>
-                <tbody>{rows.map(order => <tr key={order.id}>
-                    <td><Link to={'/staff/orders/' + order.id + suffix}>{order.order_ref}</Link></td>
-                    <td>{customer(order)}</td><td>{order.service_tier?.name ?? '—'}</td>
-                    <td>
-                        <OrderStatusBadge status={order.status} />
-                    </td><td><Due order={order}/></td>
-                </tr>)}</tbody>
-            </DataTable></div> : <FeedbackState kind="empty" title="No matching results"
-                description="Try changing the filters."
-                actions={<Link to="/staff/orders" className="button button--primary">Clear filters</Link>} />}
-            <footer>
-                {start > 0 && <Link to={'?'+ new URLSearchParams({...Object.fromEntries(query), offset: String(Math.max(0, start-pageSize))})}>← Previous</Link>}
-                <span>{rows.length > 0 && (start+1) + '–' + (start+rows.length) + ' of '}{total} orders</span>
-                {start + pageSize < total && <Link to={'?' + new URLSearchParams({...Object.fromEntries(query), offset: String(start+pageSize)})}>Next →</Link>}
-            </footer>
-        </>}</Workspace>
-    </section>
-}
-
-function OrderDetail({ order }: { order: Detail }) {
-    return <>
-        <h1>{order.order_ref}</h1>
-        <div><OrderStatusBadge status={order.status} /></div>
-        <p>{customer(order)} · {order.service_tier?.name ?? label(order.source)}</p>
-        <p>Submitted {clock.format(new Date(order.submitted_at))} · Due <Due order={order}/> (Colombo)</p>
-        <h2>Items</h2>
-        <div className="order-panel"><DataTable caption="Order items">
-            <thead><tr><th>Item and service</th><th>Declared</th><th>Verified</th><th>Handoff</th></tr></thead>
-            <tbody>{order.order_item.map(item => <tr key={item.id}>
-                <td>{item.item_type.name} · {item.service_type.name}{item.is_free && ' · Free'}
-                    <div>{item.item_type.handling_note}</div>
-                    {item.item_issue.map(issue => <div key={issue.id}>
-                        {label(issue.issue_type)} · {issue.note} · {issue.resolved_at ? 'Resolved' : 'Open'}
-                    </div>)}
-                </td>
-                <td>{item.declared_qty}</td><td>{item.verified_qty ?? '—'}</td><td>{item.handoff_qty ?? '—'}</td>
-            </tr>)}</tbody>
-        </DataTable></div>
-        <h2>Status history</h2>
-        <ol>{order.order_status_event.map((event, index) => <li key={index}>
-            {clock.format(new Date(event.occurred_at))} · {label(event.to_status)} · {label(event.actor_type)}
-        </li>)}</ol>
-    </>
+            {preview === 'orders' ? <Card title="Priority exceptions">
+                {data.exceptions.length ? <DataTable caption="Priority order exceptions">
+                    <thead><tr><th>Order</th><th>Issue</th><th>Type</th><th>Owner</th><th>Deadline</th><th>Action</th></tr></thead>
+                    <tbody>{data.exceptions.map(order => <tr key={order.id + order.kind}>
+                        <td><strong>{order.order_ref}</strong></td><td>{exceptionLabels[order.kind]}</td>
+                        <td>{categoryOf(order)}</td>
+                        <td>{order.kind === 'unassigned' ? 'Admin' : order.staff_user_laundry_order_processing_staff_idTostaff_user?.display_name ??
+                            order.staff_user_laundry_order_intake_staff_idTostaff_user?.display_name ?? 'Unassigned'}</td>
+                        <td>{formatDeadline(order.due_at)}</td>
+                        <td><Link className="table-action" to={order.kind === 'unassigned'
+                            ? '/staff/orders?attention=unassigned&selected=' + order.id
+                            : '/staff/orders/' + order.id}>{order.kind === 'unassigned' ? 'Assign' : 'Review'} →</Link></td>
+                    </tr>)}</tbody>
+                </DataTable> : <p className="empty-inline">No priority order exceptions.</p>}
+            </Card> : <Card title={preview === 'folios' ? 'Pending folio charges' : 'Failed notifications'}>
+                <div className="preview-toolbar">
+                    <Button variant="secondary" onClick={() => setPreview('orders')}>Back to priority exceptions</Button>
+                    <span className="text-muted">Showing up to 10 records</span>
+                </div>
+                {preview === 'folios' ? <DataTable caption="Pending folio charges">
+                    <thead><tr><th>Invoice</th><th>Room</th><th>Amount</th><th>Status</th><th>Orders</th></tr></thead>
+                    <tbody>{data.pendingFolioRows.map(folio => <tr key={folio.id}>
+                        <td>{folio.invoice_folio_posting_invoice_idToinvoice.invoice_no}</td>
+                        <td>{folio.guest_stay.room.room_no}</td><td>{formatLkr(folio.amount_lkr)}</td>
+                        <td><Badge variant="warning">{displayLabel(folio.status)}</Badge></td>
+                        <td>{folio.invoice_folio_posting_invoice_idToinvoice.invoice_line.map(line => <Link key={line.laundry_order.id}
+                            className="table-action related-link" to={'/staff/orders/' + line.laundry_order.id}>{line.laundry_order.order_ref} →</Link>)}</td>
+                    </tr>)}
+                    {!data.pendingFolioRows.length && <tr><td colSpan={5}>No pending folio charges.</td></tr>}</tbody>
+                </DataTable> : <DataTable caption="Failed notifications">
+                    <thead><tr><th>Event</th><th>Channel</th><th>Attempts</th><th>Created</th><th>Reference</th></tr></thead>
+                    <tbody>{data.failedNotificationRows.map(row => <tr key={row.id}>
+                        <td>{displayLabel(row.event_name)}</td><td>{displayLabel(row.channel)}</td><td>{row.attempt_count}</td>
+                        <td>{formatDateTime(row.created_at)}</td><td>{row.laundry_order ? <Link className="table-action" to={'/staff/orders/' + row.laundry_order.id}>{row.laundry_order.order_ref} →</Link> : row.invoice?.invoice_no ?? '—'}</td>
+                    </tr>)}
+                    {!data.failedNotificationRows.length && <tr><td colSpan={5}>No failed notifications.</td></tr>}</tbody>
+                </DataTable>}
+            </Card>}
+            <p className="report-cutoff">{data.reportCutoff
+                ? 'Reports through ' + formatDate(data.reportCutoff) + ' · Last closed day'
+                : 'No closed business day yet · Reports unavailable'}</p>
+        </>
+    )
 }

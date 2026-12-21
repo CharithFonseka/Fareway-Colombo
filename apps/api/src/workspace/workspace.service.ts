@@ -1,5 +1,6 @@
 import {
     BadRequestException,
+    ConflictException,
     ForbiddenException,
     Injectable,
     NotFoundException,
@@ -9,15 +10,35 @@ import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
-import { APPROVAL_THRESHOLD_KEY } from '../billing/approval-gate.js';
+import { APPROVAL_THRESHOLD_KEY, requireHighValueApproval } from '../billing/approval-gate.js';
+import { calculateFinalInvoice } from '../billing/final-invoice.js';
 import { z } from 'zod';
 import {
     quoteSchema,
     staffQuoteSchema,
     type SearchInput,
+    type OrderSearchInput,
 } from './workspace.schemas.js';
 
 const openStatuses = ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY'];
+const pendingApprovalRequest: Prisma.laundry_orderWhereInput = {
+    status: { in: ['READY', 'COLLECTED'] },
+    invoice_line: { none: {} },
+    notification: { some: { event_name: 'HIGH_VALUE_ORDER_APPROVAL_REQUESTED' } },
+};
+const unassignedOrder: Prisma.laundry_orderWhereInput = {
+    status: 'RECEIVED', processing_staff_id: null,
+};
+function overdueOrder(now: Date): Prisma.laundry_orderWhereInput {
+    return { status: { in: ['RECEIVED', 'PROCESSING', 'READY'] }, due_at: { lt: now } };
+}
+const exceptionSelect = {
+    id: true, order_ref: true, status: true, is_internal: true, due_at: true,
+    customer: { select: { customer_type: true } },
+    staff_user_laundry_order_processing_staff_idTostaff_user: { select: { display_name: true } },
+    staff_user_laundry_order_intake_staff_idTostaff_user: { select: { display_name: true } },
+} satisfies Prisma.laundry_orderSelect;
+
 const orderSelect = {
     id: true,
     order_ref: true,
@@ -35,7 +56,7 @@ const orderSelect = {
     guest_stay_laundry_order_guest_stay_idToguest_stay: {
         select: { room: { select: { room_no: true } } },
     },
-    service_tier: { select: { name: true, turnaround_hours: true } },
+    service_tier: { select: { id: true, name: true, turnaround_hours: true } },
     order_item: {
         select: {
             id: true,
@@ -317,7 +338,54 @@ export class WorkspaceService {
         );
     }
 
-    async orders(actor: StaffPrincipal, q: SearchInput) {
+    private async approvalReviewWhere(now: Date, orderIds?: string[]): Promise<Prisma.laundry_orderWhereInput> {
+        const candidatesWhere: Prisma.laundry_orderWhereInput = orderIds
+            ? { AND: [pendingApprovalRequest, { id: { in: orderIds } }] }
+            : pendingApprovalRequest;
+        const [setting, tax] = await Promise.all([
+            this.prisma.system_setting.findUnique({
+                where: { setting_key: APPROVAL_THRESHOLD_KEY },
+                select: { setting_value: true },
+            }),
+            this.prisma.tax_rate.findFirst({
+                where: { effective_from: { lte: now } },
+                orderBy: { effective_from: 'desc' },
+                select: { id: true, percent: true },
+            }),
+        ]);
+        // Unbilled approval requests still require review when configuration is missing.
+        if (!setting || !tax) return candidatesWhere;
+        const threshold = new Prisma.Decimal(setting.setting_value);
+        const candidates = await this.prisma.laundry_order.findMany({
+            where: candidatesWhere,
+            select: {
+                id: true, tier_surcharge_percent: true,
+                service_tier: { select: { name: true, turnaround_hours: true } },
+                order_item: { select: {
+                    id: true, item_type_id: true, service_type_id: true,
+                    item_type: { select: { name: true } },
+                    service_type: { select: { name: true } },
+                    verified_qty: true, unit_price_lkr: true,
+                } },
+            },
+        });
+        const needsReview = await Promise.all(candidates.map(async order => {
+            try {
+                const calculated = calculateFinalInvoice(order, tax.percent);
+                if (calculated.totalLkr.lte(threshold)) return null;
+                const approval = await requireHighValueApproval(
+                    this.prisma, order.id, calculated.totalLkr, tax.id,
+                );
+                return approval ? null : order.id;
+            } catch (error) {
+                if (error instanceof ConflictException) return order.id;
+                throw error;
+            }
+        }));
+        return { AND: [candidatesWhere, { id: { in: needsReview.filter(id => id !== null) } }] };
+    }
+
+    async orders(actor: StaffPrincipal, q: OrderSearchInput) {
         const scope = this.orderScope(actor);
         const search: Prisma.laundry_orderWhereInput = q.search
             ? {
@@ -359,9 +427,34 @@ export class WorkspaceService {
                   ],
               }
             : {};
-        const where = {
-            AND: [scope, search, q.status ? { status: q.status } : {}],
-        };
+        const filters: Prisma.laundry_orderWhereInput[] = [scope, search];
+        let approvalWhere: Prisma.laundry_orderWhereInput | undefined;
+        if (q.status) {
+            filters.push(q.status === 'COMPLETED'
+                ? { status: { in: ['DELIVERED', 'COLLECTED'] } }
+                : { status: q.status });
+        }
+        if (q.category) {
+            filters.push(q.category === 'INTERNAL'
+                ? { is_internal: true }
+                : { is_internal: false, customer: { customer_type: q.category } });
+        }
+        if (q.staffId) filters.push({ OR: [
+            { processing_staff_id: q.staffId }, { intake_staff_id: q.staffId },
+        ] });
+        if (q.tierId) filters.push({ service_tier_id: q.tierId });
+        if (q.attention) {
+            if (q.attention === 'all' || q.attention === 'approval') this.require(actor, ['ADMIN']);
+            const now = new Date();
+            const overdue = overdueOrder(now);
+            if (q.attention === 'overdue') filters.push(overdue);
+            else if (q.attention === 'unassigned') filters.push(unassignedOrder);
+            else {
+                approvalWhere = await this.approvalReviewWhere(now);
+                filters.push(q.attention === 'approval' ? approvalWhere : { OR: [overdue, unassignedOrder, approvalWhere] });
+            }
+        }
+        const where: Prisma.laundry_orderWhereInput = { AND: filters };
         const [rows, total] = await Promise.all([
             this.prisma.laundry_order.findMany({
                 where,
@@ -372,6 +465,21 @@ export class WorkspaceService {
             }),
             this.prisma.laundry_order.count({ where }),
         ]);
+        if (actor.role === 'ADMIN' && rows.length) {
+            const ids = rows.map(row => row.id);
+            const flagged = await this.prisma.laundry_order.findMany({
+                where: { AND: [
+                    approvalWhere ?? await this.approvalReviewWhere(new Date(), ids),
+                    { id: { in: ids } },
+                ] },
+                select: { id: true },
+            });
+            const awaitingReview = new Set(flagged.map(row => row.id));
+            return {
+                rows: rows.map(row => ({ ...row, requiresApprovalReview: awaitingReview.has(row.id) })),
+                total,
+            };
+        }
         return {
             rows: rows.map((row) =>
                 actor.role === 'LAUNDRY_STAFF'
@@ -404,6 +512,43 @@ export class WorkspaceService {
             },
         });
         if (!order) throw new NotFoundException('Order unavailable');
+        if (actor.role === 'ADMIN') {
+            const details = await this.prisma.laundry_order.findUnique({
+                where: { id },
+                select: {
+                    tier_surcharge_percent: true,
+                    order_item: {
+                        select: {
+                            id: true, unit_price_lkr: true,
+                            item_count_change: {
+                                select: { id: true, old_qty: true, new_qty: true, reason: true,
+                                    changed_at: true, staff_user: { select: { display_name: true } } },
+                                orderBy: { changed_at: 'asc' },
+                            },
+                            item_issue: { select: { id: true, photo_object_key: true } },
+                        },
+                    },
+                    invoice_line: {
+                        select: { invoice: { select: { id: true, invoice_no: true, status: true,
+                            total_lkr: true, invoice_type: true } } },
+                        distinct: ['invoice_id'],
+                    },
+                },
+            });
+            return {
+                ...order,
+                adminDetails: details ? {
+                    tierSurchargePercent: details.tier_surcharge_percent.toFixed(2),
+                    items: details.order_item.map(item => ({
+                        id: item.id,
+                        unitPriceLkr: item.unit_price_lkr.toFixed(2),
+                        countChanges: item.item_count_change,
+                        issues: item.item_issue.map(issue => ({ id: issue.id, hasPhoto: !!issue.photo_object_key })),
+                    })),
+                    invoices: details.invoice_line.map(line => line.invoice),
+                } : null,
+            };
+        }
         return actor.role === 'LAUNDRY_STAFF'
             ? {
                   ...order,
@@ -530,46 +675,74 @@ export class WorkspaceService {
 
     async dashboard(actor: StaffPrincipal) {
         this.require(actor, ['ADMIN']);
+        const now = new Date();
+        const overdueWhere = overdueOrder(now);
+        const approvalWhere = await this.approvalReviewWhere(now);
         const [
-            statuses,
-            overdue,
-            unassigned,
-            pendingFolios,
-            undelivered,
-            lastClose,
+            statuses, overdue, unassigned, pendingFolios, undelivered, lastClose,
+            processingOverdue, approvalRequests, overdueRows, unassignedRows, approvalRows,
+            openDay, pendingFolioRows, failedNotificationRows,
         ] = await Promise.all([
-            this.prisma.laundry_order.groupBy({
-                by: ['status'],
-                _count: { _all: true },
+            this.prisma.laundry_order.groupBy({ by: ['status'], _count: { _all: true } }),
+            this.prisma.laundry_order.count({ where: overdueWhere }),
+            this.prisma.laundry_order.count({ where: unassignedOrder }),
+            this.prisma.folio_posting.count({ where: { status: { not: 'POSTED' } } }),
+            this.prisma.notification.count({ where: { status: 'UNDELIVERED' } }),
+            this.prisma.day_end_close.findFirst({
+                where: { status: 'CLOSED' }, orderBy: { business_date: 'desc' },
+                select: { business_date: true },
             }),
-            this.prisma.laundry_order.count({
-                where: {
-                    status: { in: ['RECEIVED', 'PROCESSING', 'READY'] },
-                    due_at: { lt: new Date() },
-                },
+            this.prisma.laundry_order.count({ where: { status: 'PROCESSING', due_at: { lt: now } } }),
+            this.prisma.laundry_order.count({ where: approvalWhere }),
+            this.prisma.laundry_order.findMany({
+                where: overdueWhere, select: exceptionSelect,
+                orderBy: [{ due_at: 'asc' }, { id: 'asc' }], take: 1,
             }),
-            this.prisma.laundry_order.count({
-                where: { status: 'RECEIVED', processing_staff_id: null },
+            this.prisma.laundry_order.findMany({
+                where: unassignedOrder, select: exceptionSelect,
+                orderBy: [{ received_at: 'asc' }, { id: 'asc' }], take: 1,
             }),
-            this.prisma.folio_posting.count({
-                where: { status: { not: 'POSTED' } },
-            }),
-            this.prisma.notification.count({
-                where: { status: 'UNDELIVERED' },
+            this.prisma.laundry_order.findMany({
+                where: approvalWhere, select: exceptionSelect,
+                orderBy: [{ submitted_at: 'asc' }, { id: 'asc' }], take: 1,
             }),
             this.prisma.day_end_close.findFirst({
-                where: { status: 'CLOSED' },
-                orderBy: { business_date: 'desc' },
+                where: { status: 'OPEN' }, orderBy: { business_date: 'desc' },
                 select: { business_date: true },
+            }),
+            this.prisma.folio_posting.findMany({
+                where: { status: { not: 'POSTED' } }, take: 10,
+                orderBy: { id: 'asc' },
+                select: { id: true, status: true, amount_lkr: true,
+                    guest_stay: { select: { room: { select: { room_no: true } } } },
+                    invoice_folio_posting_invoice_idToinvoice: {
+                        select: { invoice_no: true, invoice_line: {
+                            distinct: ['order_id'], select: { laundry_order: { select: { id: true, order_ref: true } } },
+                        } },
+                    },
+                },
+            }),
+            this.prisma.notification.findMany({
+                where: { status: 'UNDELIVERED' }, take: 10,
+                orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
+                select: { id: true, event_name: true, channel: true, attempt_count: true, created_at: true,
+                    laundry_order: { select: { id: true, order_ref: true } },
+                    invoice: { select: { invoice_no: true } },
+                },
             }),
         ]);
         return {
-            statuses,
-            overdue,
-            unassigned,
-            pendingFolios,
-            undelivered,
+            statuses, overdue, unassigned, pendingFolios, undelivered, processingOverdue,
+            approvalRequests, businessDate: openDay?.business_date ?? null,
             reportCutoff: lastClose?.business_date ?? null,
+            updatedAt: now,
+            exceptions: [
+                ...overdueRows.map(order => ({ ...order, kind: 'overdue' as const })),
+                ...approvalRows.map(order => ({ ...order, kind: 'approval' as const })),
+                ...unassignedRows.map(order => ({ ...order, kind: 'unassigned' as const })),
+            ],
+            pendingFolioRows,
+            failedNotificationRows,
         };
     }
 
