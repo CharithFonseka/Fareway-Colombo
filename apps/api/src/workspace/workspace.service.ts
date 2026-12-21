@@ -15,6 +15,7 @@ import { calculateFinalInvoice } from '../billing/final-invoice.js';
 import { z } from 'zod';
 import { orderMessages } from '../notifications/order-message.service.js';
 import { colomboBusinessDate } from '../billing/business-date.js';
+import { normalizeWalkInMobile } from '../walk-in-orders/walk-in-orders.service.js';
 import {
     quoteSchema,
     staffQuoteSchema,
@@ -57,12 +58,15 @@ const orderSelect = {
     completed_at: true,
     intake_staff_id: true,
     processing_staff_id: true,
+    staff_user_laundry_order_processing_staff_idTostaff_user:{select:{display_name:true}},
+    staff_user_laundry_order_intake_staff_idTostaff_user:{select:{display_name:true}},
     guest_stay_id: true,
     customer: { select: { id: true, name: true, customer_type: true } },
     guest_stay_laundry_order_guest_stay_idToguest_stay: {
         select: { room: { select: { room_no: true } } },
     },
     service_tier: { select: { id: true, name: true, turnaround_hours: true } },
+    order_status_event: { where: {to_status:'READY'},orderBy: {occurred_at:'desc'},take:1,select:{occurred_at:true} },
     order_item: {
         select: {
             id: true,
@@ -415,7 +419,7 @@ export class WorkspaceService {
                                 },
                                 {
                                     customer: {
-                                        mobile: { contains: q.search },
+                                        mobile: { contains: q.search.replace(/[\s().-]/g,'') || q.search },
                                     },
                                 },
                                 {
@@ -449,6 +453,14 @@ export class WorkspaceService {
             { processing_staff_id: q.staffId }, { intake_staff_id: q.staffId },
         ] });
         if (q.tierId) filters.push({ service_tier_id: q.tierId });
+        if (q.customerId) {
+            this.require(actor,['ADMIN','CASHIER']);
+            filters.push({customer_id:q.customerId});
+        }
+        if (q.source) filters.push({source:q.source});
+        if (q.active==='true') filters.push({status:{in:openStatuses}});
+        if (q.from || q.to) filters.push({submitted_at:colomboRange(q.from,q.to)});
+        if (q.readyFrom) filters.push({order_status_event:{some:{to_status:'READY',occurred_at:colomboRange(q.readyFrom,q.readyFrom)}}});
         if (q.attention) {
             if (['all', 'approval', 'duplicates', 'issues'].includes(q.attention)) this.require(actor, ['ADMIN']);
             const now = new Date();
@@ -511,6 +523,19 @@ export class WorkspaceService {
         };
     }
 
+    async counterSummary(actor: StaffPrincipal) {
+        this.require(actor,['CASHIER']);
+        const scope=this.orderScope(actor);
+        const active=await this.prisma.laundry_order.groupBy({by:['status'],where:{AND:[scope,{status:{in:openStatuses}}]},_count:{_all:true}});
+        const [newQr,walkIn,corporate,guestInternal]=await Promise.all([
+            this.prisma.laundry_order.count({where:{AND:[scope,{status:'REQUESTED',source:'QR'}]}}),
+            this.prisma.laundry_order.count({where:{AND:[scope,{status:'READY',customer:{customer_type:'WALK_IN'}}]}}),
+            this.prisma.laundry_order.count({where:{AND:[scope,{status:'READY',customer:{customer_type:'CORPORATE'}}]}}),
+            this.prisma.laundry_order.count({where:{AND:[scope,{status:'READY',OR:[{is_internal:true},{customer:{customer_type:'GUEST'}}]}]}}),
+        ]);
+        return {statuses:Object.fromEntries(active.map(row=>[row.status,row._count._all])),newQr,walkIn,corporate,guestInternal};
+    }
+
     async order(actor: StaffPrincipal, id: string) {
         const order = await this.prisma.laundry_order.findFirst({
             where: { AND: [this.orderScope(actor), { id }] },
@@ -565,6 +590,10 @@ export class WorkspaceService {
                 } : null,
             };
         }
+        if (actor.role === 'CASHIER' || actor.role === 'ROOM_BOY') {
+            const itemHistory=await this.prisma.order_item.findMany({where:{order_id:id},select:{id:true,item_count_change:{select:{old_qty:true,new_qty:true,reason:true,changed_at:true},orderBy:{changed_at:'asc'}},item_issue:{select:{id:true,photo_object_key:true}}}});
+            return {...order,intakeDetails:itemHistory.map(item=>({id:item.id,countChanges:item.item_count_change,issues:item.item_issue.map(issue=>({id:issue.id,hasPhoto:!!issue.photo_object_key}))}))};
+        }
         return actor.role === 'LAUNDRY_STAFF'
             ? {
                   ...order,
@@ -598,9 +627,9 @@ export class WorkspaceService {
         const mobileSearch = q.search?.replace(/[\s().-]/g, '');
         return this.prisma.customer.findMany({
             where: {
-                is_active: true,
-                customer_type: q.category ?? { in: ['WALK_IN', 'CORPORATE'] },
-                ...(q.search
+                ...(q.mobile ? { mobile: normalizeWalkInMobile(q.mobile) } : {is_active:true}),
+                customer_type: q.mobile ? 'WALK_IN' : q.category ?? { in: ['WALK_IN', 'CORPORATE'] },
+                ...(q.search && !q.mobile
                     ? {
                           OR: [
                               {

@@ -706,6 +706,31 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: issuedCycle.body.invoiceId, payableLkr: (Number(corrected)-20).toFixed(2) })]));
             });
             expect((await prisma.invoice.findUniqueOrThrow({ where: { id: issuedCycle.body.invoiceId } })).total_lkr.toFixed(2)).toBe(issuedCycle.body.totalLkr);
+            await http.get('/staff/workspace/customers?category=WALK_IN&mobile=%2B94%2077%201234567').set('Authorization',cashierAuth).expect(200).expect(response=>{
+                expect(response.body).toEqual([expect.objectContaining({id:customer.id})]);
+            });
+            await http.get('/staff/workspace/counter-summary').set('Authorization',adminAuth).expect(403);
+            const internalOrder = await http.post('/staff/internal/orders').set('Authorization',cashierAuth).send(input).expect(201);
+            const internalId=internalOrder.body.orderId;
+            await http.get('/staff/workspace/orders?active=true&category=INTERNAL&source=STAFF').set('Authorization',cashierAuth).expect(200).expect(response=>{
+                expect(response.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({id:internalId,status:'REQUESTED'})]));
+            });
+            const internalLine=await prisma.order_item.findFirstOrThrow({where:{order_id:internalId}});
+            const internalReceive='/staff/intake/orders/'+internalId+'/receive';
+            await http.post(internalReceive).set('Authorization',cashierAuth).send({items:[{orderItemId:internalLine.id,verifiedQuantity:1}]}).expect(400);
+            await http.post(internalReceive).set('Authorization',cashierAuth).send({items:[{orderItemId:internalLine.id,verifiedQuantity:1,correctionReason:'One garment missing',issues:[{type:'MISSING',note:'One garment absent'}]}]}).expect(201);
+            await http.get('/staff/workspace/orders/'+internalId).set('Authorization',cashierAuth).expect(200).expect(response=>{
+                expect(response.body.intakeDetails[0].countChanges[0]).toMatchObject({old_qty:2,new_qty:1,reason:'One garment missing'});
+            });
+            await http.post('/staff/processing/orders/'+internalId+'/assign').set('Authorization',adminAuth).send({staffId:laundry.id}).expect(201);
+            await http.post('/staff/processing/orders/'+internalId+'/start').set('Authorization',laundryAuth).expect(201);
+            const issue=await prisma.item_issue.findFirstOrThrow({where:{order_item_id:internalLine.id}});
+            await http.post('/staff/processing/orders/'+internalId+'/issues/'+issue.id+'/resolve').set('Authorization',laundryAuth).send({resolutionNote:'Missing garment confirmed'}).expect(201);
+            await http.post('/staff/internal/orders/'+internalId+'/ready').set('Authorization',laundryAuth).expect(201);
+            await http.get('/staff/workspace/counter-summary').set('Authorization',cashierAuth).expect(200).expect(response=>{expect(response.body.guestInternal).toBeGreaterThan(0)});
+            await http.get('/staff/workspace/orders?status=READY&readyFrom='+day).set('Authorization',cashierAuth).expect(200).expect(response=>{expect(response.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({id:internalId})]))});
+            await http.post('/staff/internal/orders/'+internalId+'/collect').set('Authorization',cashierAuth).send({items:[{orderItemId:internalLine.id,handoffQuantity:1}]}).expect(201);
+            expect(await prisma.invoice_line.count({where:{order_id:internalId}})).toBe(0);
             const opened = await http.post('/staff/billing/day-end').set('Authorization', adminAuth).send({ businessDate: day, openingFloatLkr: '100', tasks: ['Test receipt review','Test cash count'] }).expect(201);
             await http.get('/staff/billing/day-end').set('Authorization', adminAuth).expect(200).expect(response => {
                 expect(response.body.rows[0].id).toBe(opened.body.id);

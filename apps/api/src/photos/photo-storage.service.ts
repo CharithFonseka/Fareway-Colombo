@@ -11,6 +11,8 @@ import {
     S3Client,
 } from '@aws-sdk/client-s3';
 import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { dirname, resolve, sep } from 'node:path';
 
 export const MAX_PHOTO_SIZE = 5 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -34,7 +36,7 @@ function assertSize(size: number) {
 
 function assertItemKey(orderId: string, itemId: string, key: string) {
     const prefix = `laundry-photos/${orderId}/${itemId}/`;
-    if (!key.startsWith(prefix) || !UUID.test(key.slice(prefix.length))) {
+    if (!UUID.test(orderId) || !UUID.test(itemId) || !key.startsWith(prefix) || !UUID.test(key.slice(prefix.length))) {
         throw new BadRequestException('Photo does not belong to this order item');
     }
 }
@@ -42,6 +44,32 @@ function assertItemKey(orderId: string, itemId: string, key: string) {
 @Injectable()
 export class PhotoStorageService implements OnModuleDestroy {
     private client?: S3Client;
+
+    private localPath(orderId:string,itemId:string,key:string): string|null {
+        const location=process.env.LAUNDRY_PHOTO_LOCAL_DIR?.trim();
+        if (!location || process.env.LAUNDRY_PHOTO_BUCKET?.trim()) return null;
+        if (process.env.NODE_ENV==='production') throw new ServiceUnavailableException('Local photo storage is development-only');
+        assertItemKey(orderId,itemId,key);
+        const root=resolve(location);
+        const file=resolve(root,key);
+        if (!file.startsWith(root+sep)) throw new BadRequestException('Invalid photo key');
+        return file;
+    }
+
+    private async readLocal(file:string) {
+        try {
+            const info=await stat(file);
+            if(!info.isFile()) throw new BadRequestException('Invalid stored photo');
+            assertSize(info.size);
+            const buffer=await readFile(file);
+            assertSize(buffer.length);
+            return {buffer,contentType:photoContentType(buffer)};
+        } catch(error) {
+            if (error instanceof BadRequestException) throw error;
+            if ((error as NodeJS.ErrnoException).code==='ENOENT') throw new BadRequestException('Stored photo not found');
+            throw new ServiceUnavailableException('Local photo storage could not read the evidence');
+        }
+    }
 
     private bucket() {
         const bucket = process.env.LAUNDRY_PHOTO_BUCKET?.trim();
@@ -84,6 +112,15 @@ export class PhotoStorageService implements OnModuleDestroy {
         assertSize(buffer.length);
         const contentType = photoContentType(buffer);
         const key = `laundry-photos/${orderId}/${itemId}/${randomUUID()}`;
+        assertItemKey(orderId,itemId,key);
+        const local=this.localPath(orderId,itemId,key);
+        if(local) {
+            try {
+                await mkdir(dirname(local),{recursive:true});
+                await writeFile(local,buffer,{flag:'wx',mode:0o600});
+            } catch { throw new ServiceUnavailableException('Photo upload failed'); }
+            return {photoObjectKey:key};
+        }
         const bucket = this.bucket();
         const client = this.storageClient();
 
@@ -104,6 +141,8 @@ export class PhotoStorageService implements OnModuleDestroy {
 
     async assertUploaded(orderId: string, itemId: string, key: string) {
         assertItemKey(orderId, itemId, key);
+        const local=this.localPath(orderId,itemId,key);
+        if(local) {await this.readLocal(local);return;}
         const bucket = this.bucket();
         const client = this.storageClient();
 
@@ -125,6 +164,8 @@ export class PhotoStorageService implements OnModuleDestroy {
 
     async download(orderId: string, itemId: string, key: string) {
         assertItemKey(orderId, itemId, key);
+        const local=this.localPath(orderId,itemId,key);
+        if(local) return this.readLocal(local);
         const bucket = this.bucket();
         const client = this.storageClient();
         try {

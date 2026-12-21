@@ -34,13 +34,17 @@ import { ReportsPage } from './pages/staff/ReportsPage'
 import { NotificationMonitorPage } from './pages/staff/NotificationMonitorPage'
 import { AuditHistoryPage } from './pages/staff/AuditHistoryPage'
 import { StaffNotificationsPage } from './pages/staff/StaffNotificationsPage'
+import { CounterIntakePage, CounterHandoffPage } from './pages/staff/CounterQueuePage'
 import { QrEntryPage } from './pages/QrEntryPage'
 import { StaffHomePage } from './pages/staff/StaffHomePage'
 import { StaffModulePage } from './pages/staff/StaffModulePage'
 
 import './App.css'
 import { Orders } from './pages/staff/Operations'
-import type { ComponentType } from 'react'
+import {lazy,Suspense,type ComponentType} from 'react'
+
+const CounterNewOrderPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.CounterNewOrderPage})))
+const InternalLaundryPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.InternalLaundryPage})))
 
 const implementedModules: Record<string, ComponentType> = {
   orders: Orders, team: StaffAccountsPage, hotel: HotelManagementPage, qr: QrManagementPage,
@@ -48,6 +52,7 @@ const implementedModules: Record<string, ComponentType> = {
   approvals: ApprovalCentrePage, 'corporate-billing': CorporateBillingPage,
   billing: FinancialRecordsPage, 'day-end': DayEndPage,
   reports: ReportsPage, 'notification-delivery': NotificationMonitorPage, audit: AuditHistoryPage, notifications: StaffNotificationsPage,
+  intake: CounterIntakePage, 'new-order': CounterNewOrderPage, internal: InternalLaundryPage, handoff: CounterHandoffPage,
 }
 
 function App() {
@@ -137,9 +142,11 @@ function App() {
                 return (
                   <Route
                     key={module.path}
-                    path={module.path === 'orders' ? 'orders/:id?' : module.path}
+                    path={['orders','intake','handoff'].includes(module.path) ? module.path+'/:id?' : module.path}
                     element={<RequireModule module={module}>
-                      {Page ? <Page /> : <StaffModulePage title={module.title} />}
+                      <Suspense fallback={<p role="status">Loading workspace…</p>}>
+                        {Page ? <Page /> : <StaffModulePage title={module.title} />}
+                      </Suspense>
                     </RequireModule>}
                   />
                 )

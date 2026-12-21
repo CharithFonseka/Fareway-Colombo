@@ -227,10 +227,10 @@ export function StaffNotificationsPage() {
                 <AdminDialog title={eventLabel(selected.event_name)} onClose={() => setSelected(undefined)}>
                     <p>{formatDateTime(selected.created_at)}</p>
                     {selected.order_id && <OrderPreview id={selected.order_id} />}{' '}
-                    {selected.order_id && role === 'ADMIN' && (
+                    {selected.order_id && (role === 'ADMIN' || role === 'CASHIER') && (
                         <Link
                             className="button button--secondary full-width"
-                            to={'/staff/orders/' + selected.order_id}
+                            to={'/staff/'+(role==='ADMIN'?'orders':'intake')+'/' + selected.order_id}
                         >
                             Open order
                         </Link>

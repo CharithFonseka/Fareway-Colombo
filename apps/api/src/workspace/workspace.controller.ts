@@ -80,6 +80,12 @@ export class WorkspaceController {
         return this.workspace.orders(actor, q);
     }
 
+    @Get('counter-summary')
+    @Header('Cache-Control','no-store')
+    counterSummary(@CurrentUser() actor: StaffPrincipal) {
+        return this.workspace.counterSummary(actor);
+    }
+
     @Post('quote')
     @Header('Cache-Control', 'no-store')
     quote(

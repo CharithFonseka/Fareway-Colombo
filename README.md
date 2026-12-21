@@ -29,6 +29,14 @@ pnpm --filter mobile run start
 ```
 
 The API health endpoint is `http://localhost:3000/health`.
+
+For local development, set `LAUNDRY_PHOTO_LOCAL_DIR` in `apps/api/.env` to an
+absolute private directory (for example, the repository's ignored `.local/photos`
+directory). The photo API stores and verifies JPEG/PNG evidence through the same
+staff authorization and item-specific keys. Production requires configured S3
+storage (`LAUNDRY_PHOTO_BUCKET` and applicable provider credentials). If moving
+existing development evidence to object storage, preserve the recorded object keys.
+
 The web and mobile applications currently display their starter screens.
 
 ## Architecture

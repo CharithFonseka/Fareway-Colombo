@@ -8,6 +8,7 @@ import {
 } from '../../auth/navigation'
 import { Card } from '../../components/Card'
 import { Dashboard } from './Operations'
+import { CounterQueuePage } from './CounterQueuePage'
 
 export function StaffHomePage() {
     const { state } = useAuth()
@@ -18,6 +19,7 @@ export function StaffHomePage() {
 
     const { user } = state
     if (user.role === 'ADMIN') return <Dashboard />
+    if (user.role === 'CASHIER') return <CounterQueuePage />
 
     const modules = staffModules.filter((module) =>
         canAccessModule(user, module),

@@ -24,6 +24,7 @@ export const deliverySearchSchema = datedSearchSchema.extend({
 export type DeliverySearchInput = z.infer<typeof deliverySearchSchema>;
 export const customerSearchSchema = searchSchema.extend({
     category: z.enum(['WALK_IN', 'CORPORATE']).optional(),
+    mobile: z.string().trim().max(30).optional(),
 });
 export type CustomerSearchInput = z.infer<typeof customerSearchSchema>;
 export const invoiceSearchSchema = searchSchema.extend({
@@ -39,8 +40,14 @@ export const orderSearchSchema = searchSchema.extend({
     category: z.enum(['GUEST', 'WALK_IN', 'CORPORATE', 'INTERNAL']).optional(),
     staffId: z.uuid().optional(),
     tierId: z.uuid().optional(),
+    customerId: z.uuid().optional(),
+    source: z.enum(['QR','STAFF']).optional(),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    readyFrom: z.iso.date().optional(),
+    active: z.literal('true').optional(),
     attention: z.enum(['overdue', 'unassigned', 'approval', 'duplicates', 'issues', 'all']).optional(),
-});
+}).refine(input=>!input.from||!input.to||input.from<=input.to,'Invalid date range');
 export type OrderSearchInput = z.infer<typeof orderSearchSchema>;
 
 export const qrSchema = z.strictObject({ qrToken: z.string().min(1).max(128) });

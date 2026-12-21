@@ -107,6 +107,12 @@
 .report-choice span {color:var(--color-primary);}
 .report-form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end;}
 .report-field {display:grid;gap:6px;font-weight:600;min-width:0;}
+.counter-search-form {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:end;}
+.counter-quantity {width:85px;max-width:100%;}
+.counter-issue {display:grid;gap:10px;padding:12px 0;border-bottom:1px solid var(--color-border);}
+.check-filter {display:flex;align-items:center;gap:8px;}
+.counter-search-form .button {min-width:120px;}
+@media(max-width:550px){.counter-search-form{grid-template-columns:minmax(0,1fr);}}
 .report-form-grid .button {width:100%;}
 .report-checkboxes {display:flex;flex-wrap:wrap;gap:12px;margin:16px 0;}
 .report-checkboxes label {display:flex;align-items:center;gap:6px;}
