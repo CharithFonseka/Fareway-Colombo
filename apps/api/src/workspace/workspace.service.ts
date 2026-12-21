@@ -13,6 +13,8 @@ import type { StaffPrincipal } from '../auth/staff.types.js';
 import { APPROVAL_THRESHOLD_KEY, requireHighValueApproval } from '../billing/approval-gate.js';
 import { calculateFinalInvoice } from '../billing/final-invoice.js';
 import { z } from 'zod';
+import { orderMessages } from '../notifications/order-message.service.js';
+import { colomboBusinessDate } from '../billing/business-date.js';
 import {
     quoteSchema,
     staffQuoteSchema,
@@ -20,6 +22,8 @@ import {
     type OrderSearchInput,
     type CustomerSearchInput,
     type InvoiceSearchInput,
+    type AuditSearchInput,
+    type DeliverySearchInput,
 } from './workspace.schemas.js';
 
 const openStatuses = ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY'];
@@ -846,72 +850,143 @@ export class WorkspaceService {
         });
     }
 
-    async audit(actor: StaffPrincipal, q: SearchInput) {
+    async auditFilters(actor: StaffPrincipal) {
         this.require(actor, ['ADMIN']);
-        return this.prisma.audit_event.findMany({
-            where: q.search
-                ? {
-                      OR: [
-                          {
-                              action: {
-                                  contains: q.search,
-                                  mode: 'insensitive',
-                              },
-                          },
-                          {
-                              entity_name: {
-                                  contains: q.search,
-                                  mode: 'insensitive',
-                              },
-                          },
-                          {
-                              staff_user: {
-                                  display_name: {
-                                      contains: q.search,
-                                      mode: 'insensitive',
-                                  },
-                              },
-                          },
-                      ],
-                  }
-                : {},
-            select: {
-                id: true,
-                actor_staff_id: true,
-                entity_name: true,
-                entity_id: true,
-                action: true,
-                occurred_at: true,
-                details: true,
-                staff_user: { select: { display_name: true } },
-            },
-            orderBy: [{ occurred_at: 'desc' }, { id: 'asc' }],
-            skip: q.offset,
-            take: q.limit,
-        });
+        const [actions, entities] = await Promise.all([
+            this.prisma.audit_event.findMany({ distinct: ['action'], select: { action: true }, orderBy: { action: 'asc' } }),
+            this.prisma.audit_event.findMany({ distinct: ['entity_name'], select: { entity_name: true }, orderBy: { entity_name: 'asc' } }),
+        ]);
+        return { actions: actions.map(row => row.action), entities: entities.map(row => row.entity_name) };
     }
 
-    async deliveryLog(actor: StaffPrincipal, q: SearchInput) {
+    async audit(actor: StaffPrincipal, q: AuditSearchInput) {
         this.require(actor, ['ADMIN']);
-        return this.prisma.notification.findMany({
+        const search = q.search?.trim();
+        const referenceIds: string[] = [];
+        if (search) {
+            const [orders, invoices] = await Promise.all([
+                this.prisma.laundry_order.findMany({ where: { order_ref: { contains: search, mode: 'insensitive' } }, select: { id: true, order_item: { select: { id: true, item_issue: { select: { id: true } } } } } }),
+                this.prisma.invoice.findMany({ where: { invoice_no: { contains: search, mode: 'insensitive' } }, select: { id: true, invoice_adjustment: { select: { id: true } }, payment: { select: { id: true } } } }),
+            ]);
+            for (const order of orders) referenceIds.push(order.id, ...order.order_item.flatMap(item => [item.id, ...item.item_issue.map(issue => issue.id)]));
+            for (const invoice of invoices) referenceIds.push(invoice.id, ...invoice.invoice_adjustment.map(item => item.id), ...invoice.payment.map(item => item.id));
+            if (z.uuid().safeParse(search).success) referenceIds.push(search);
+        }
+        const rows = await this.prisma.audit_event.findMany({
             where: {
-                ...(q.status ? { status: q.status } : {}),
-                channel: { not: 'IN_APP' },
+                ...(q.action ? { action: q.action } : {}),
+                ...(q.entity ? { entity_name: q.entity } : {}),
+                ...(q.role === 'SYSTEM' ? { actor_staff_id: null } : q.role ? { staff_user: { role: q.role } } : {}),
+                ...(q.from || q.to ? { occurred_at: colomboRange(q.from, q.to) } : {}),
+                ...(search ? { OR: [
+                    { action: { contains: search, mode: 'insensitive' } },
+                    { entity_name: { contains: search, mode: 'insensitive' } },
+                    { staff_user: { display_name: { contains: search, mode: 'insensitive' } } },
+                    { entity_id: { in: referenceIds } },
+                ] } : {}),
             },
-            select: {
-                id: true,
-                event_name: true,
-                channel: true,
-                status: true,
-                attempt_count: true,
-                created_at: true,
-                sent_at: true,
-                order_id: true,
-                invoice_id: true,
-            },
-            orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
-            skip: q.offset,
-            take: q.limit,
+            select: { id: true, actor_staff_id: true, entity_name: true, entity_id: true, action: true, occurred_at: true, details: true, staff_user: { select: { display_name: true, role: true } } },
+            orderBy: [{ occurred_at: 'desc' }, { id: 'asc' }],
+            skip: q.offset, take: q.limit,
         });
+        const ids = rows.map(row => row.entity_id);
+        const [orders, invoices, items, issues, adjustments, payments] = await Promise.all([
+            this.prisma.laundry_order.findMany({ where: { id: { in: ids } }, select: { id: true, order_ref: true } }),
+            this.prisma.invoice.findMany({ where: { id: { in: ids } }, select: { id: true, invoice_no: true } }),
+            this.prisma.order_item.findMany({ where: { id: { in: ids } }, select: { id: true, laundry_order: { select: { id: true, order_ref: true } } } }),
+            this.prisma.item_issue.findMany({ where: { id: { in: ids } }, select: { id: true, order_item: { select: { laundry_order: { select: { id: true, order_ref: true } } } } } }),
+            this.prisma.invoice_adjustment.findMany({ where: { id: { in: ids } }, select: { id: true, invoice: { select: { id: true, invoice_no: true } } } }),
+            this.prisma.payment.findMany({ where: { id: { in: ids } }, select: { id: true, invoice: { select: { id: true, invoice_no: true } } } }),
+        ]);
+        const references = new Map<string, { reference: string; orderId?: string; invoiceId?: string }>();
+        for (const order of orders) references.set(order.id, { reference: order.order_ref, orderId: order.id });
+        for (const invoice of invoices) references.set(invoice.id, { reference: invoice.invoice_no, invoiceId: invoice.id });
+        for (const item of items) references.set(item.id, { reference: item.laundry_order.order_ref, orderId: item.laundry_order.id });
+        for (const issue of issues) references.set(issue.id, { reference: issue.order_item.laundry_order.order_ref, orderId: issue.order_item.laundry_order.id });
+        for (const entry of [...adjustments, ...payments]) references.set(entry.id, { reference: entry.invoice.invoice_no, invoiceId: entry.invoice.id });
+        return rows.map(row => ({ ...row, details: safeAuditDetails(row.details), ...references.get(row.entity_id) }));
     }
+
+    async deliveryLog(actor: StaffPrincipal, q: DeliverySearchInput) {
+        this.require(actor, ['ADMIN']);
+        const customerType = q.recipientType && q.recipientType !== 'STAFF' ? q.recipientType : undefined;
+        const filters: Prisma.notificationWhereInput[] = [
+            ...(q.scope !== 'all' ? [{ channel: { not: 'IN_APP' } }] : []),
+            ...(q.channel ? [{ channel: q.channel }] : []),
+            ...(q.status ? [{ status: q.status }] : []),
+            ...(q.event ? [{ event_name: q.event }] : []),
+            ...(q.from || q.to ? [{ created_at: colomboRange(q.from, q.to) }] : []),
+        ];
+        if (q.recipientType === 'STAFF') filters.push({ channel: 'IN_APP' });
+        else if (customerType) filters.push({ channel: { not: 'IN_APP' }, OR: [
+            { laundry_order: { customer: { customer_type: customerType } } },
+            { invoice: { customer: { customer_type: customerType } } },
+        ] });
+        if (q.search) filters.push({ OR: [
+            { laundry_order: { order_ref: { contains: q.search, mode: 'insensitive' } } },
+            { invoice: { invoice_no: { contains: q.search, mode: 'insensitive' } } },
+            { event_name: { contains: q.search, mode: 'insensitive' } },
+        ] });
+        const rows = await this.prisma.notification.findMany({
+            where: { AND: filters },
+            select: { id: true, event_name: true, channel: true, status: true, attempt_count: true, created_at: true, sent_at: true, order_id: true, invoice_id: true, recipient: true, last_error: true,
+                laundry_order: { select: { order_ref: true, customer: { select: { customer_type: true } } } },
+                invoice: { select: { invoice_no: true, customer: { select: { customer_type: true } } } },
+            },
+            orderBy: [{ created_at: 'desc' }, { id: 'asc' }], skip: q.offset, take: q.limit,
+        });
+        return rows.map(({ recipient, last_error, laundry_order, invoice, ...row }) => ({
+            ...row, reference: laundry_order?.order_ref ?? invoice?.invoice_no ?? '—',
+            recipientType: row.channel === 'IN_APP' ? 'STAFF' : laundry_order?.customer?.customer_type ?? invoice?.customer.customer_type ?? 'UNKNOWN',
+            destination: maskDestination(row.channel,recipient), errorSummary: safeDeliveryError(last_error),
+        }));
+    }
+
+    async deliverySummary(actor: StaffPrincipal) {
+        this.require(actor, ['ADMIN']);
+        const start = colomboBusinessDate(new Date()).toISOString().slice(0,10);
+        const [sent, queued, retrying, failed, events] = await Promise.all([
+            this.prisma.notification.count({ where: { channel:{not:'IN_APP'},status: 'SENT', sent_at: colomboRange(start,start) } }),
+            this.prisma.notification.count({ where: { channel:{not:'IN_APP'},status: 'PENDING' } }),
+            this.prisma.notification.count({ where: { channel:{not:'IN_APP'},status: 'RETRY' } }),
+            this.prisma.notification.count({ where: { channel:{not:'IN_APP'},status: 'UNDELIVERED' } }),
+            this.prisma.notification.findMany({ distinct: ['event_name'], select: { event_name: true }, orderBy: { event_name: 'asc' } }),
+        ]);
+        const smtpConfigured = ['SMTP_HOST','SMTP_USER','SMTP_PASSWORD','SMTP_FROM'].every(key=>!!process.env[key]);
+        const whatsappConfigured = ['WHATSAPP_API_URL','WHATSAPP_ACCESS_TOKEN','WHATSAPP_PHONE_NUMBER_ID'].every(key=>!!process.env[key]);
+        const templatesConfigured = Object.keys(orderMessages).filter(event=>!!process.env[`WHATSAPP_TEMPLATE_${event}`]).length;
+        return { sent, queued, retrying, failed, events: events.map(row=>row.event_name), providers: {
+            orderMessagesEnabled: process.env.ORDER_MESSAGE_ENABLED === 'true', invoiceEmailEnabled: process.env.INVOICE_EMAIL_ENABLED === 'true',
+            smtpConfigured, whatsappConfigured, templatesConfigured, templatesRequired: Object.keys(orderMessages).length,
+            trackingConfigured: (process.env.WALK_IN_TRACKING_SECRET?.length ?? 0) >= 32 && httpsUrl(process.env.WALK_IN_TRACKING_VIEW_URL),
+            invoiceLinksConfigured: (process.env.CORPORATE_INVOICE_LINK_SECRET?.length ?? 0) >= 32 && httpsUrl(process.env.CORPORATE_INVOICE_VIEW_URL) && Number(process.env.CORPORATE_INVOICE_LINK_TTL_HOURS)>0,
+        } };
+    }
+}
+
+function colomboRange(from?: string, to?: string) {
+    return { ...(from ? { gte: new Date(from+'T00:00:00+05:30') } : {}), ...(to ? { lt: new Date(Date.parse(to+'T00:00:00+05:30')+86_400_000) } : {}) };
+}
+
+function safeAuditDetails(value: Prisma.JsonValue): Prisma.JsonValue {
+    if (Array.isArray(value)) return value.map(safeAuditDetails);
+    if (value !== null && typeof value === 'object') return Object.fromEntries(Object.entries(value).filter(([key])=>!/password|token|secret|hash|email|mobile|phone|recipient|bank.?reference|card.?last|photo|object.?key|access.?code/i.test(key)).map(([key,entry])=>[key,safeAuditDetails(entry ?? null)]));
+    return value;
+}
+
+function maskDestination(channel: string, value: string) {
+    if (channel === 'IN_APP') return 'Staff inbox';
+    if (channel === 'EMAIL' && value.includes('@')) return value[0]+'•••@'+value.split('@').pop();
+    if (['WHATSAPP','SMS'].includes(channel)) return '•••• '+value.slice(-4);
+    return 'Masked destination';
+}
+
+function safeDeliveryError(error: string | null) {
+    if (!error) return null;
+    const safe = ['Customer recipient unavailable','Corporate recipient unavailable','Tracking link configuration unavailable','WhatsApp delivery failed','SMTP configuration incomplete','SMTP delivery failed'];
+    return safe.includes(error) ? error : 'Delivery could not be completed';
+}
+
+function httpsUrl(value?: string) {
+    try { return !!value && new URL(value).protocol==='https:'; } catch { return false; }
 }

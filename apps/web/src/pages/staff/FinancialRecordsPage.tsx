@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthProvider'
 import { Badge } from '../../components/Badge'
 import { Button } from '../../components/Button'
@@ -79,7 +79,8 @@ export function FinancialRecordsPage() {
 }
 
 function InvoiceDirectory({ tab }: { tab: string }) {
-    const [search, setSearch] = useState(''),
+    const [routeParams] = useSearchParams()
+    const [search, setSearch] = useState(routeParams.get('search')?.slice(0,120)??''),
         [type, setType] = useState(''),
         [status, setStatus] = useState(''),
         [from, setFrom] = useState(''),

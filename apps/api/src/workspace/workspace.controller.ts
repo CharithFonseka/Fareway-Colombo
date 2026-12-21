@@ -24,6 +24,10 @@ import {
     type CustomerSearchInput,
     invoiceSearchSchema,
     type InvoiceSearchInput,
+    auditSearchSchema,
+    deliverySearchSchema,
+    type AuditSearchInput,
+    type DeliverySearchInput,
     searchSchema,
     staffQuoteSchema,
     type SearchInput,
@@ -156,7 +160,7 @@ export class WorkspaceController {
     @Header('Cache-Control', 'no-store')
     audit(
         @CurrentUser() actor: StaffPrincipal,
-        @Query({ schema: searchSchema }) q: SearchInput,
+        @Query({ schema: auditSearchSchema }) q: AuditSearchInput,
     ) {
         return this.workspace.audit(actor, q);
     }
@@ -165,8 +169,20 @@ export class WorkspaceController {
     @Header('Cache-Control', 'no-store')
     notificationDelivery(
         @CurrentUser() actor: StaffPrincipal,
-        @Query({ schema: searchSchema }) q: SearchInput,
+        @Query({ schema: deliverySearchSchema }) q: DeliverySearchInput,
     ) {
         return this.workspace.deliveryLog(actor, q);
+    }
+
+    @Get('notification-delivery/summary')
+    @Header('Cache-Control', 'no-store')
+    notificationSummary(@CurrentUser() actor: StaffPrincipal) {
+        return this.workspace.deliverySummary(actor);
+    }
+
+    @Get('audit/filters')
+    @Header('Cache-Control', 'no-store')
+    auditFilters(@CurrentUser() actor: StaffPrincipal) {
+        return this.workspace.auditFilters(actor);
     }
 }

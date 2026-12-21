@@ -7,6 +7,7 @@ import { PrismaService } from '../src/database/prisma.service.js';
 import { APPROVAL_THRESHOLD_KEY } from '../src/billing/approval-gate.js';
 import { colomboBusinessDate } from '../src/billing/business-date.js';
 import { hashQrToken } from '../src/hotel/access-tokens.js';
+import ExcelJS from 'exceljs';
 
 describe.skipIf(!process.env.TEST_DATABASE_URL)(
     'Laundry workflow (PostgreSQL)',
@@ -732,6 +733,38 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 })
                 .expect(201);
             expect(report.body.rows).toEqual([['CASH', '200.00']]);
+            const config = await http.get('/staff/reports/configuration').set('Authorization', adminAuth).expect(200);
+            expect(config.body.cutoffDate).toBe(day);
+            expect(config.body.datasets.payments).toContain('amountLkr');
+            const openDate = colomboBusinessDate(past).toISOString().slice(0,10);
+            const gap = await http.post('/staff/reports/custom').set('Authorization', adminAuth).send({from:openDate,to:openDate,dataset:'completedLaundry',columns:['orderRef']}).expect(201);
+            expect(gap.body.rows).toEqual([]);
+            await http.get('/staff/reports/configuration').set('Authorization', cashierAuth).expect(403);
+            await http.get(`/staff/reports/custom/jobs/${report.body.id}`).set('Authorization', adminAuth).expect(200).expect(response=>{
+                expect(response.body.result.rows).toEqual(report.body.rows);
+            });
+            const excel = await http.get(`/staff/reports/custom/results/${report.body.id}/excel`).set('Authorization', adminAuth).buffer(true).parse((response,callback)=>{
+                const chunks: Buffer[]=[];
+                response.on('data',(chunk:Buffer)=>chunks.push(chunk));
+                response.on('end',()=>callback(null,Buffer.concat(chunks)));
+            }).expect(200);
+            const workbook = new ExcelJS.Workbook();
+            await workbook.xlsx.load(excel.body);
+            expect(workbook.getWorksheet('Report')?.getRow(2).values).toEqual([undefined,'CASH','200.00']);
+            expect(workbook.getWorksheet('Report information')?.getRow(4).getCell(2).value).toBe(day);
+            const delivery = await http.get('/staff/workspace/notification-delivery?scope=all&channel=EMAIL&recipientType=CORPORATE').set('Authorization', adminAuth).expect(200);
+            expect(delivery.body).toEqual(expect.arrayContaining([expect.objectContaining({invoice_id:issuedCycle.body.invoiceId,recipientType:'CORPORATE',status:'PENDING'})]));
+            expect(delivery.body.every((row:{destination:string})=>row.destination.includes('•••@'))).toBe(true);
+            expect(JSON.stringify(delivery.body)).not.toContain(account.registered_email);
+            await http.get('/staff/workspace/notification-delivery/summary').set('Authorization', cashierAuth).expect(403);
+            const audit = await http.get(`/staff/workspace/audit?search=${issuedCycle.body.invoiceNo}&action=ISSUE_CORPORATE_CYCLE_INVOICE`).set('Authorization', adminAuth).expect(200);
+            expect(audit.body).toEqual(expect.arrayContaining([expect.objectContaining({reference:issuedCycle.body.invoiceNo,invoiceId:issuedCycle.body.invoiceId})]));
+            const inbox = await http.get('/staff/notifications?status=PENDING').set('Authorization', adminAuth).expect(200);
+            expect(inbox.body.length).toBeGreaterThan(0);
+            const notificationId=inbox.body[0].id;
+            await http.post('/staff/notifications/acknowledge').set('Authorization', cashierAuth).send({ids:[notificationId]}).expect(404);
+            await http.post('/staff/notifications/acknowledge').set('Authorization', adminAuth).send({ids:[notificationId]}).expect(201,{acknowledged:1});
+            await http.post('/staff/notifications/acknowledge').set('Authorization', adminAuth).send({ids:[notificationId]}).expect(201,{acknowledged:0});
             await http
                 .post('/staff/reports/custom')
                 .set('Authorization', adminAuth)

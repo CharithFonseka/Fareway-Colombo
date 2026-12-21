@@ -98,6 +98,30 @@
 .tier-number { display: block; font-size: 38px; color: var(--color-primary); }
 .config-date { font-size: 22px !important; }
 .admin-split dd { overflow-wrap: anywhere; }
+.report-layout { display: grid; grid-template-columns:minmax(260px,1fr) minmax(0,2.15fr); gap:16px; align-items:start; min-width:0; }
+.report-layout.custom-report-layout { grid-template-columns:minmax(0,1.9fr) minmax(280px,1fr); }
+.report-content {display:grid;gap:16px;min-width:0;}
+.report-library {display:grid;gap:6px;min-width:0;}
+.report-choice {display:flex;justify-content:space-between;align-items:center;width:100%;padding:14px 12px;border-radius:8px;color:var(--color-text);font-weight:500;}
+.report-choice.selected {background:var(--color-info-background);color:var(--color-primary);font-weight:600;}
+.report-choice span {color:var(--color-primary);}
+.report-form-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;align-items:end;}
+.report-field {display:grid;gap:6px;font-weight:600;min-width:0;}
+.report-form-grid .button {width:100%;}
+.report-checkboxes {display:flex;flex-wrap:wrap;gap:12px;margin:16px 0;}
+.report-checkboxes label {display:flex;align-items:center;gap:6px;}
+.report-chart {display:grid;gap:16px;}
+.report-chart h3 {margin:0;}
+.report-bar-row {display:grid;grid-template-columns:100px minmax(0,1fr) 35px;gap:12px;align-items:center;}
+.report-bar-track {height:15px;border-radius:10px;background:var(--color-border);overflow:hidden;}
+.report-bar-track > div {height:100%;background:var(--color-primary);border-radius:10px;}
+.monitor-metric {cursor:pointer;text-align:left;font:inherit;}
+.metric-card.failed-metric {background:var(--color-danger-background);}
+.metric-card.failed-metric strong {color:var(--color-danger);}
+.audit-values dd {min-width:0;overflow-wrap:anywhere;}
+.audit-values dd .audit-values {text-align:left;}
+@media (max-width: 1150px) {.report-layout,.report-layout.custom-report-layout {grid-template-columns:minmax(0,1fr);}}
+@media (max-width: 550px) {.report-form-grid {grid-template-columns:minmax(0,1fr);}.report-bar-row {grid-template-columns:75px minmax(0,1fr) 30px;gap:8px;}}
 .financial-detail { display: grid; gap: 16px; min-width: 0; }
 .financial-detail > .financial-print { order: 2; }
 .financial-detail > .card { order: 1; }

@@ -9,6 +9,7 @@ import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { z } from 'zod';
 import { calculateOrderStatistics } from './report-statistics.js';
+import { colomboBusinessDate } from '../billing/business-date.js';
 
 const rangeSchema = z.strictObject({
     from: z.iso.date(),
@@ -18,6 +19,17 @@ const rangeSchema = z.strictObject({
 @Injectable()
 export class ReportsService {
     constructor(private readonly prisma: PrismaService) { }
+
+    private async requireAdmin(actor: StaffPrincipal, db: Prisma.TransactionClient = this.prisma) {
+        const staff = await db.staff_user.findUnique({ where: { id: actor.id }, select: { role: true, is_active: true } });
+        if (!staff?.is_active || staff.role !== 'ADMIN') throw new ForbiddenException('Active Admin required');
+    }
+
+    async configuration(actor: StaffPrincipal) {
+        await this.requireAdmin(actor);
+        const lastClose = await this.prisma.day_end_close.findFirst({ where: { status: 'CLOSED' }, orderBy: { business_date: 'desc' }, select: { business_date: true, closed_at: true } });
+        return { cutoffDate: lastClose?.business_date.toISOString().slice(0,10) ?? null, closedAt: lastClose?.closed_at ?? null, timezone: 'Asia/Colombo' };
+    }
 
     async generate(
         actor: StaffPrincipal,
@@ -29,14 +41,7 @@ export class ReportsService {
         }
 
         return this.prisma.$transaction(async (tx) => {
-            const staff = await tx.staff_user.findUnique({
-                where: { id: actor.id },
-                select: { role: true, is_active: true },
-            });
-
-            if (!staff?.is_active || staff.role !== 'ADMIN') {
-                throw new ForbiddenException('Active Admin required');
-            }
+            await this.requireAdmin(actor,tx);
 
             const lastClose = await tx.day_end_close.findFirst({
                 where: { status: 'CLOSED' },
@@ -71,7 +76,19 @@ export class ReportsService {
                 lte: lastClose.closed_at,
             };
 
-            const [
+            const closedDays = await tx.day_end_close.findMany({
+                where: { status:'CLOSED',business_date:{ gte:new Date(from+'T00:00:00Z'),lte:new Date(to+'T00:00:00Z') } },
+                select:{business_date:true,closed_at:true},
+            });
+            const closure = new Map(closedDays.map(day=>[day.business_date.toISOString().slice(0,10),day.closed_at]));
+            function included(at: Date|null, date?: Date) {
+                if (!at) return false;
+                const key=(date??colomboBusinessDate(at)).toISOString().slice(0,10);
+                const close=closure.get(key);
+                return !!close && at<=close;
+            }
+
+            let [
                 completed,
                 adjustments,
                 damaged,
@@ -161,6 +178,7 @@ export class ReportsService {
                         status: true,
                         amount_lkr: true,
                         business_date: true,
+                        recorded_at: true,
                     },
                 }),
 
@@ -169,12 +187,20 @@ export class ReportsService {
                     select: {
                         is_internal: true,
                         source: true,
+                        submitted_at:true,
                         customer: {
                             select: { customer_type: true },
                         },
                     },
                 }),
             ]);
+
+            completed=completed.filter(row=>included(row.completed_at));
+            adjustments=adjustments.filter(row=>included(row.created_at));
+            damaged=damaged.filter(row=>included(row.reported_at));
+            invoices=invoices.filter(row=>included(row.issued_at));
+            payments=payments.filter(row=>included(row.recorded_at,row.business_date));
+            submitted=submitted.filter(row=>included(row.submitted_at));
 
             const completedLaundry = completed.map((order) => ({
                 orderRef: order.order_ref,
@@ -257,6 +283,9 @@ export class ReportsService {
                 (sum, entry) => sum.plus(entry.signed_amount_lkr),
                 new Prisma.Decimal(0),
             );
+            const subtotal = invoices.reduce((sum,invoice)=>sum.plus(invoice.subtotal_lkr),new Prisma.Decimal(0));
+            const tax = invoices.reduce((sum,invoice)=>sum.plus(invoice.tax_lkr),new Prisma.Decimal(0));
+            const openCredit = payments.filter(payment=>payment.status==='OPEN'&&payment.method==='CITY_LEDGER').reduce((sum,payment)=>sum.plus(payment.amount_lkr),new Prisma.Decimal(0));
 
             const orderStatistics = calculateOrderStatistics(
                 submitted.map((order) => ({
@@ -275,8 +304,12 @@ export class ReportsService {
                     completedOrders: completed.length,
                     invoiceCount: invoices.length,
                     invoiceTotalLkr: gross.toFixed(2),
+                    subtotalLkr: subtotal.toFixed(2),
+                    taxLkr: tax.toFixed(2),
                     adjustmentsLkr: adjustmentTotal.toFixed(2),
+                    netChargesLkr: gross.plus(adjustmentTotal).toFixed(2),
                     settledPaymentsLkr: settled.toFixed(2),
+                    openCreditLkr: openCredit.toFixed(2),
                 }],
                 completedLaundry,
                 orderStatistics,

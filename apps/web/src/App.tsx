@@ -30,6 +30,10 @@ import { ApprovalCentrePage } from './pages/staff/ApprovalCentrePage'
 import { CorporateBillingPage } from './pages/staff/CorporateBillingPage'
 import { FinancialRecordsPage } from './pages/staff/FinancialRecordsPage'
 import { DayEndPage } from './pages/staff/DayEndPage'
+import { ReportsPage } from './pages/staff/ReportsPage'
+import { NotificationMonitorPage } from './pages/staff/NotificationMonitorPage'
+import { AuditHistoryPage } from './pages/staff/AuditHistoryPage'
+import { StaffNotificationsPage } from './pages/staff/StaffNotificationsPage'
 import { QrEntryPage } from './pages/QrEntryPage'
 import { StaffHomePage } from './pages/staff/StaffHomePage'
 import { StaffModulePage } from './pages/staff/StaffModulePage'
@@ -43,6 +47,7 @@ const implementedModules: Record<string, ComponentType> = {
   customers: CustomersPage, corporate: CorporateAccountsPage, catalog: CatalogPage, tiers: TiersPage, pricing: PricingPage, 'billing-config': BillingConfigurationPage,
   approvals: ApprovalCentrePage, 'corporate-billing': CorporateBillingPage,
   billing: FinancialRecordsPage, 'day-end': DayEndPage,
+  reports: ReportsPage, 'notification-delivery': NotificationMonitorPage, audit: AuditHistoryPage, notifications: StaffNotificationsPage,
 }
 
 function App() {

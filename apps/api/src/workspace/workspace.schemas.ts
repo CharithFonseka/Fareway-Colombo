@@ -8,6 +8,20 @@ export const searchSchema = z.object({
     status: z.string().trim().max(30).optional(),
 });
 export type SearchInput = z.infer<typeof searchSchema>;
+const datedSearchSchema = searchSchema.extend({ from: z.iso.date().optional(), to: z.iso.date().optional() });
+export const auditSearchSchema = datedSearchSchema.extend({
+    action: z.string().trim().max(80).optional(),
+    entity: z.string().trim().max(60).optional(),
+    role: z.enum(['ADMIN','CASHIER','ROOM_BOY','LAUNDRY_STAFF','SYSTEM']).optional(),
+}).refine(input => !input.from || !input.to || input.from <= input.to, 'Invalid date range');
+export type AuditSearchInput = z.infer<typeof auditSearchSchema>;
+export const deliverySearchSchema = datedSearchSchema.extend({
+    scope: z.literal('all').optional(),
+    channel: z.enum(['EMAIL','WHATSAPP','SMS','IN_APP']).optional(),
+    event: z.string().trim().max(60).optional(),
+    recipientType: z.enum(['GUEST','WALK_IN','CORPORATE','STAFF']).optional(),
+}).refine(input => !input.from || !input.to || input.from <= input.to, 'Invalid date range');
+export type DeliverySearchInput = z.infer<typeof deliverySearchSchema>;
 export const customerSearchSchema = searchSchema.extend({
     category: z.enum(['WALK_IN', 'CORPORATE']).optional(),
 });
