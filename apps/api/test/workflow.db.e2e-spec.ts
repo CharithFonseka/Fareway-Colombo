@@ -210,6 +210,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 .expect(201, { kind: 'ROOM', roomNo: room.room_no, customerTypes: ['GUEST'] });
             await http.patch(`/hotel/qr/${roomQr.body.id}/deactivate`).set('Authorization', adminAuth).expect(200);
             await http.post('/ordering/qr').send({ qrToken: roomQr.body.token }).expect(404);
+            const customerQr=await http.post(`/hotel/rooms/${room.id}/qr/rotate`).set('Authorization',adminAuth).expect(201);
             await http
                 .patch(`/staff/${cashier.id}`)
                 .set('Authorization', cashierAuth)
@@ -235,6 +236,13 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                     },
                 ],
             };
+            await prisma.guest_stay.update({where:{id:stay.id},data:{access_code_hash:passwordHash}});
+            const guestAccess={qrToken:customerQr.body.token,accessCode:password};
+            await http.post('/guest/orders/history').send({...guestAccess,accessCode:'invalid-code'}).expect(401);
+            const publicGuest=await http.post('/guest/orders').send({...input,qrToken:customerQr.body.token}).expect(201);
+            await http.post('/guest/orders/history').send(guestAccess).expect(201).expect(response=>expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({id:publicGuest.body.orderId,status:'REQUESTED',service_tier:expect.objectContaining({name:tier.name})})])));
+            await http.post(`/guest/orders/${publicGuest.body.orderId}/cancel`).send(guestAccess).expect(201);
+            await http.post('/guest/orders/history').send(guestAccess).expect(201).expect(response=>expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({id:publicGuest.body.orderId,status:'CANCELLED'})])));
             const qrContext = await http
                 .post('/ordering/qr')
                 .send({ qrToken })
@@ -496,14 +504,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 })
                 .expect(400);
             const walkIn = await http
-                .post('/staff/orders/walk-in')
-                .set('Authorization', cashierAuth)
+                .post('/walk-in/orders')
                 .send({
                     ...input,
+                    qrToken,
                     name: 'Test walk-in',
                     mobile: '+94771234567',
                 })
                 .expect(201);
+            await http.post('/walk-in/orders/track').send({trackingToken:walkIn.body.trackingToken}).expect(201).expect(response=>expect(response.body).toMatchObject({orderId:walkIn.body.orderId,status:'REQUESTED',serviceTier:{name:tier.name}}));
             const handoff = await ready(walkIn.body.orderId, cashierAuth);
             await http.put('/staff/billing/approval-threshold').set('Authorization', adminAuth).send({ thresholdLkr: '100.00' }).expect(200);
             await http.post(`/staff/${admin.id}/permissions`).set('Authorization', adminAuth).send({ permissionCode: 'APPROVE_HIGH_VALUE_ORDER' }).expect(201);
@@ -565,6 +574,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             expect(collect.body.taxLkr).toBe('50.00');
             expect(collect.body.payableLkr).toBe('500.00');
             expect(collect.body.paymentIds).toHaveLength(2);
+            await http.post('/walk-in/orders/track').send({trackingToken:walkIn.body.trackingToken}).expect(201).expect(response=>expect(response.body).toMatchObject({status:'COLLECTED',receipt:{invoice_no:expect.any(String),status:'PAID'}}));
             const invoiceLookup = await http
                 .get(`/staff/workspace/invoices/${collect.body.invoiceId}`)
                 .set('Authorization', cashierAuth)
@@ -704,6 +714,10 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             const confirmation = { periodStart: previousDay, expectedTaxRateId: previewCycle.body.taxRateId, expectedOrderIds: [qrOrder.body.orderId] };
             await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: '1' }).expect(409);
             const issuedCycle = await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: previewCycle.body.totalLkr }).expect(201);
+            const invoiceToken='z'.repeat(43);
+            await prisma.invoice.update({where:{id:issuedCycle.body.invoiceId},data:{access_token_hash:hashQrToken(invoiceToken),access_expires_at:effectiveFrom}});
+            await http.post('/corporate/invoices/history').send({token:invoiceToken}).expect(201).expect(response=>expect(response.body).toMatchObject({companyName:corporate.name,billingCycle:'DAILY',creditDays:7,invoices:expect.arrayContaining([expect.objectContaining({invoice_no:issuedCycle.body.invoiceNo})])}));
+            await http.post('/corporate/invoices/view').send({token:invoiceToken,invoiceNo:issuedCycle.body.invoiceNo}).expect(201);
             expect(issuedCycle.body.totalLkr).toBe(previewCycle.body.totalLkr);
             await http.get(`/staff/workspace/invoices?periodDate=${previousDay}`).set('Authorization',cashierAuth).expect(200).expect(response=>expect(response.body).toEqual([expect.objectContaining({id:issuedCycle.body.invoiceId})]));
             expect(await prisma.notification.count({ where: { invoice_id: issuedCycle.body.invoiceId, event_name: 'CORPORATE_INVOICE_EMAIL', status: 'PENDING' } })).toBe(1);

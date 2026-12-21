@@ -12,7 +12,7 @@ import { PasswordHasher } from '@nestjs/authentication';
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
-import { readReadyEstimate } from '../billing/ready-preview.js';
+import { readCustomerOrderEstimate } from '../billing/ready-preview.js';
 import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import type {
     GuestAccessInput,
@@ -309,6 +309,8 @@ export class GuestOrdersService {
                     room_id: qr.room_id!,
                     checked_out_at: null,
                     checked_in_at: { lte: new Date() },
+                    room:{is_active:true},
+                    customer:{is_active:true,customer_type:'GUEST'},
                 },
                 select: {
                     id: true,
@@ -343,6 +345,8 @@ export class GuestOrdersService {
                 id: access.stayId,
                 checked_out_at: null,
                 access_code_hash: access.accessCodeHash,
+                room:{is_active:true},
+                customer:{is_active:true,customer_type:'GUEST'},
             },
             select: { id: true },
         });
@@ -388,16 +392,18 @@ export class GuestOrdersService {
             received_at: order.received_at,
             due_at: order.due_at,
             completed_at: order.completed_at,
+            service_tier: order.service_tier,
             order_item: order.order_item.map((item) => ({
                 item_type_id: item.item_type_id,
                 service_type_id: item.service_type_id,
+                item_type: item.item_type,
+                service_type: item.service_type,
                 declared_qty: item.declared_qty,
                 verified_qty: item.verified_qty,
                 unit_price_lkr: item.unit_price_lkr,
             })),
-            ...(order.status === 'READY'
-                ? { pricePreview: await readReadyEstimate(this.prisma, order) }
-                : {}),
+            ...(order.status==='READY'?{pricePreview:await readCustomerOrderEstimate(this.prisma,order)}:['REQUESTED','RECEIVED','PROCESSING'].includes(order.status)?{orderEstimate:await readCustomerOrderEstimate(this.prisma,order)}:{}),
+            ...(order.status==='DELIVERED'?{folio:await this.prisma.folio_posting.findFirst({where:{guest_stay_id:access.stayId,invoice_folio_posting_invoice_idToinvoice:{invoice_line:{some:{order_id:order.id}}}},select:{status:true,amount_lkr:true}})}:{}),
         })));
     }
 

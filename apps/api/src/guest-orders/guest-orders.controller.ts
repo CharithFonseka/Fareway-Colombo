@@ -1,6 +1,7 @@
 import {
     Body,
     Controller,
+    Header,
     Param,
     ParseUUIDPipe,
     Post,
@@ -31,6 +32,7 @@ export class GuestOrdersController {
 
     // POST keeps the stay code out of URLs and query-string logs.
     @Post('history')
+    @Header('Cache-Control','no-store')
     @Throttle({ default: { limit: 5, ttl: 60_000 } })
     history(@Body({ schema: guestAccessSchema }) input: GuestAccessInput) {
         return this.orders.history(input);

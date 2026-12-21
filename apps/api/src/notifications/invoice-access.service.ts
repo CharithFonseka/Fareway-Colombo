@@ -33,6 +33,7 @@ export class InvoiceAccessService {
             return { invoiceNo: invoice.invoice_no, companyName: invoice.customer.name, status: invoice.status,
                 issuedAt: invoice.issued_at, dueAt: invoice.due_at, periodStart: invoice.period_start, periodEnd: invoice.period_end,
                 subtotalLkr: invoice.subtotal_lkr.toFixed(2), taxLkr: invoice.tax_lkr.toFixed(2), originalTotalLkr: invoice.total_lkr.toFixed(2),
+                taxPercent: invoice.tax_percent.toFixed(2),
                 payableLkr: payable.toFixed(2), paidLkr: paid.toFixed(2), outstandingLkr: payable.minus(paid).toFixed(2),
                 items: invoice.invoice_line, adjustments: invoice.invoice_adjustment };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
@@ -54,6 +55,7 @@ export class InvoiceAccessService {
                 period_end: true,
                 subtotal_lkr: true,
                 tax_lkr: true,
+                tax_percent:true,
                 total_lkr: true,
                 customer: {
                     select: {
@@ -116,6 +118,7 @@ export class InvoiceAccessService {
             periodEnd: invoice.period_end,
             subtotalLkr: invoice.subtotal_lkr.toFixed(2),
             taxLkr: invoice.tax_lkr.toFixed(2),
+            taxPercent: invoice.tax_percent.toFixed(2),
             originalTotalLkr: invoice.total_lkr.toFixed(2),
             payableLkr: payable.toFixed(2),
             paidLkr: settled.toFixed(2),
@@ -136,9 +139,10 @@ export class InvoiceAccessService {
                         customer_id: true,
                         customer: {
                             select: {
+                                name: true,
                                 is_active: true,
                                 corporate_account: {
-                                    select: { is_active: true },
+                                    select: { is_active: true, billing_cycle:true, credit_days:true },
                                 },
                             },
                         },
@@ -182,12 +186,15 @@ export class InvoiceAccessService {
                             period_end: true,
                             total_lkr: true,
                             issued_at: true,
+                            due_at:true,
+                            invoice_adjustment:{select:{signed_amount_lkr:true}},
+                            payment:{where:{status:'SETTLED'},select:{amount_lkr:true}},
                         },
                         orderBy: { issued_at: 'desc' },
                         take: 100,
                     }),
                 ]);
-                return { orders, invoices };
+                return { orders, companyName:access.customer.name,billingCycle:access.customer.corporate_account.billing_cycle,creditDays:access.customer.corporate_account.credit_days,invoices:invoices.map(({invoice_adjustment,payment,...invoice})=>{const payable=invoice_adjustment.reduce((sum,row)=>sum.plus(row.signed_amount_lkr),invoice.total_lkr);const paid=payment.reduce((sum,row)=>sum.plus(row.amount_lkr),new Prisma.Decimal(0));return {...invoice, payableLkr:payable.toFixed(2),paidLkr:paid.toFixed(2),outstandingLkr:payable.minus(paid).toFixed(2)}}) };
             },
             { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
         );

@@ -49,6 +49,10 @@ const GuestFolioPage=lazy(()=>import('./pages/staff/GuestFolioPage').then(module
 const ProcessingPage=lazy(()=>import('./pages/staff/ProcessingPage').then(module=>({default:module.ProcessingPage})))
 const ReadyStagingPage=lazy(()=>import('./pages/staff/ProcessingPage').then(module=>({default:module.ReadyStagingPage})))
 const RoomBoyNewOrderPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.RoomBoyNewOrderPage})))
+const CustomerOrderPage=lazy(()=>import('./pages/customer/CustomerOrderPage').then(module=>({default:module.CustomerOrderPage})))
+const GuestHistoryPage=lazy(()=>import('./pages/customer/CustomerHistoryPages').then(module=>({default:module.GuestHistoryPage})))
+const WalkInTrackingPage=lazy(()=>import('./pages/customer/CustomerHistoryPages').then(module=>({default:module.WalkInTrackingPage})))
+const CorporateInvoicePage=lazy(()=>import('./pages/customer/CustomerHistoryPages').then(module=>({default:module.CorporateInvoicePage})))
 
 const implementedModules: Record<string, ComponentType> = {
   orders: Orders, team: StaffAccountsPage, hotel: HotelManagementPage, qr: QrManagementPage,
@@ -67,58 +71,14 @@ function App() {
         <Routes>
           <Route path="staff/login" element={<LoginPage />} />
           <Route path="order" element={<QrEntryPage />} />
+          <Route path="guest/order" element={<Suspense fallback={<p role="status">Loading laundry service…</p>}><CustomerOrderPage key="guest" type="GUEST" /></Suspense>} />
+          <Route path="walk-in/order" element={<Suspense fallback={<p role="status">Loading laundry service…</p>}><CustomerOrderPage key="walk" type="WALK_IN" /></Suspense>} />
+          <Route path="corporate/order" element={<Suspense fallback={<p role="status">Loading laundry service…</p>}><CustomerOrderPage key="company" type="CORPORATE" /></Suspense>} />
+          <Route path="guest/history" element={<Suspense fallback={<p role="status">Loading…</p>}><GuestHistoryPage /></Suspense>} />
+          <Route path="walk-in/track" element={<Suspense fallback={<p role="status">Loading…</p>}><WalkInTrackingPage /></Suspense>} />
+          <Route path="corporate/invoice" element={<Suspense fallback={<p role="status">Loading…</p>}><CorporateInvoicePage /></Suspense>} />
           <Route element={<MainLayout />}>
             <Route index element={<HomePage />} />
-
-            <Route
-              path="guest/order"
-              element={
-                <PlaceholderPage
-                  title="Guest Laundry"
-                  description="Guest ordering will be available soon."
-                />
-              }
-            />
-
-            <Route
-              path="walk-in/order"
-              element={
-                <PlaceholderPage
-                  title="Walk-in Laundry"
-                  description="Walk-in ordering will be available soon."
-                />
-              }
-            />
-
-            <Route
-              path="corporate/order"
-              element={
-                <PlaceholderPage
-                  title="Corporate Laundry"
-                  description="Corporate ordering will be available soon."
-                />
-              }
-            />
-
-            <Route
-              path="walk-in/track"
-              element={
-                <PlaceholderPage
-                  title="Track Your Order"
-                  description="Order tracking will be available soon."
-                />
-              }
-            />
-
-            <Route
-              path="corporate/invoice"
-              element={
-                <PlaceholderPage
-                  title="Corporate Invoice"
-                  description="Secure invoice viewing will be available soon."
-                />
-              }
-            />
 
             <Route
               path="*"
