@@ -11,6 +11,7 @@ import type {
     CreateStaffInput,
     UpdateStaffInput,
     PermissionCode,
+    ReplacePermissionsInput,
 } from './staff.schemas.js';
 import type { StaffPrincipal } from './staff.types.js';
 
@@ -54,10 +55,23 @@ export class StaffAdminService {
 
     async list(actor: StaffPrincipal) {
         await this.requireAdmin(this.prisma, actor.id);
-        return this.prisma.staff_user.findMany({
-            select: publicStaff,
-            orderBy: { created_at: 'asc' },
-        });
+        const [staff, grants] = await Promise.all([
+            this.prisma.staff_user.findMany({
+                select: publicStaff,
+                orderBy: { created_at: 'asc' },
+            }),
+            this.prisma.staff_permission_grant.findMany({
+                where: { revoked_at: null },
+                select: { staff_user_id: true, permission_code: true },
+            }),
+        ]);
+        const byStaff = new Map<string, string[]>();
+        for (const grant of grants) {
+            const codes = byStaff.get(grant.staff_user_id) ?? [];
+            codes.push(grant.permission_code);
+            byStaff.set(grant.staff_user_id, codes);
+        }
+        return staff.map(person => ({ ...person, permissions: byStaff.get(person.id) ?? [] }));
     }
 
     async me(actor: StaffPrincipal) {
@@ -108,81 +122,104 @@ export class StaffAdminService {
         }
     }
 
+    private async activeTarget(tx: Prisma.TransactionClient, staffId: string) {
+        const target = await tx.staff_user.findUnique({
+            where: { id: staffId }, select: { is_active: true },
+        });
+        if (!target?.is_active) throw new NotFoundException('Active staff not found');
+    }
+
+    private async addGrant(tx: Prisma.TransactionClient, actorId: string, staffId: string, code: PermissionCode) {
+        const grant = await tx.staff_permission_grant.create({
+            data: { staff_user_id: staffId, permission_code: code, granted_by_staff_id: actorId },
+            select: { id: true, permission_code: true },
+        });
+        await tx.audit_event.create({
+            data: { actor_staff_id: actorId, entity_name: 'staff_user', entity_id: staffId,
+                action: 'GRANT_PERMISSION', details: { permissionCode: code, grantId: grant.id } },
+        });
+        return grant;
+    }
+
+    private async removeGrant(tx: Prisma.TransactionClient, actorId: string, staffId: string, code: PermissionCode) {
+        const grant = await tx.staff_permission_grant.findFirst({
+            where: { staff_user_id: staffId, permission_code: code, revoked_at: null },
+            select: { id: true },
+        });
+        if (!grant) throw new NotFoundException('Active grant not found');
+        const updated = await tx.staff_permission_grant.updateMany({
+            where: { id: grant.id, revoked_at: null },
+            data: { revoked_at: new Date(), revoked_by_staff_id: actorId },
+        });
+        if (updated.count !== 1) throw new ConflictException('Permission changed; retry');
+        await tx.audit_event.create({
+            data: { actor_staff_id: actorId, entity_name: 'staff_user', entity_id: staffId,
+                action: 'REVOKE_PERMISSION', details: { permissionCode: code, grantId: grant.id } },
+        });
+    }
+
     async grant(actor: StaffPrincipal, staffId: string, code: PermissionCode) {
         try {
-            return await this.prisma.$transaction(async (tx) => {
+            return await this.prisma.$transaction(async tx => {
                 await this.requireAdmin(tx, actor.id);
-                const target = await tx.staff_user.findUnique({
-                    where: { id: staffId },
-                    select: { id: true, is_active: true },
-                });
-                if (!target?.is_active)
-                    throw new NotFoundException('Active staff not found');
-
-                const grant = await tx.staff_permission_grant.create({
-                    data: {
-                        staff_user_id: staffId,
-                        permission_code: code,
-                        granted_by_staff_id: actor.id,
-                    },
-                    select: { id: true, permission_code: true },
-                });
-                await tx.audit_event.create({
-                    data: {
-                        actor_staff_id: actor.id,
-                        entity_name: 'staff_user',
-                        entity_id: staffId,
-                        action: 'GRANT_PERMISSION',
-                        details: { permissionCode: code, grantId: grant.id },
-                    },
-                });
-                return grant;
+                await this.activeTarget(tx, staffId);
+                return this.addGrant(tx, actor.id, staffId, code);
             });
         } catch (error) {
-            if (hasPrismaCode(error, 'P2002')) {
-                throw new ConflictException('Permission is already active');
-            }
+            if (hasPrismaCode(error, 'P2002')) throw new ConflictException('Permission is already active');
             throw error;
         }
     }
 
-    async revoke(
-        actor: StaffPrincipal,
-        staffId: string,
-        code: PermissionCode,
-    ): Promise<void> {
-        await this.prisma.$transaction(async (tx) => {
+    async revoke(actor: StaffPrincipal, staffId: string, code: PermissionCode): Promise<void> {
+        await this.prisma.$transaction(async tx => {
             await this.requireAdmin(tx, actor.id);
-            const grant = await tx.staff_permission_grant.findFirst({
-                where: {
-                    staff_user_id: staffId,
-                    permission_code: code,
-                    revoked_at: null,
-                },
-                select: { id: true },
-            });
-            if (!grant) throw new NotFoundException('Active grant not found');
-
-            const updated = await tx.staff_permission_grant.updateMany({
-                where: { id: grant.id, revoked_at: null },
-                data: {
-                    revoked_at: new Date(),
-                    revoked_by_staff_id: actor.id,
-                },
-            });
-            if (updated.count !== 1) {
-                throw new ConflictException('Permission changed; retry');
-            }
-            await tx.audit_event.create({
-                data: {
-                    actor_staff_id: actor.id,
-                    entity_name: 'staff_user',
-                    entity_id: staffId,
-                    action: 'REVOKE_PERMISSION',
-                    details: { permissionCode: code, grantId: grant.id },
-                },
-            });
+            await this.removeGrant(tx, actor.id, staffId, code);
         });
+    }
+
+    async replacePermissions(actor: StaffPrincipal, staffId: string, input: ReplacePermissionsInput) {
+        try {
+            return await this.prisma.$transaction(async tx => {
+                await this.requireAdmin(tx, actor.id);
+                await this.activeTarget(tx, staffId);
+                const grants = await tx.staff_permission_grant.findMany({
+                    where: { staff_user_id: staffId, revoked_at: null },
+                    select: { permission_code: true },
+                });
+                const current = grants.map(grant => grant.permission_code);
+                if (current.length !== input.expectedPermissions.length ||
+                    input.expectedPermissions.some(code => !current.includes(code))) {
+                    throw new ConflictException('Permissions changed; reload before saving');
+                }
+                for (const code of input.expectedPermissions) {
+                    if (!input.permissions.includes(code)) await this.removeGrant(tx, actor.id, staffId, code);
+                }
+                for (const code of input.permissions) {
+                    if (!current.includes(code)) await this.addGrant(tx, actor.id, staffId, code);
+                }
+                return { permissions: input.permissions };
+            }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        } catch (error) {
+            if (hasPrismaCode(error, 'P2002') || hasPrismaCode(error, 'P2034'))
+                throw new ConflictException('Permissions changed; reload before saving');
+            throw error;
+        }
+    }
+
+    private async ensureNoAssignments(tx: Prisma.TransactionClient, staffId: string) {
+        const [room, order] = await Promise.all([
+            tx.room.findFirst({
+                where: { assigned_room_boy_id: staffId, is_active: true },
+                select: { id: true },
+            }),
+            tx.laundry_order.findFirst({
+                where: { status: { in: ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY'] },
+                    OR: [{ intake_staff_id: staffId }, { processing_staff_id: staffId }] },
+                select: { id: true },
+            }),
+        ]);
+        if (room || order) throw new ConflictException('Resolve assigned rooms and open orders first');
     }
 
     async deactivate(actor: StaffPrincipal, staffId: string): Promise<void> {
@@ -212,6 +249,7 @@ export class StaffAdminService {
                         }
                     }
 
+                    await this.ensureNoAssignments(tx, staffId);
                     await tx.staff_user.update({
                         where: { id: staffId },
                         data: { is_active: false },
@@ -272,36 +310,7 @@ export class StaffAdminService {
                             throw new ForbiddenException(
                                 'Keep at least one active Admin',
                             );
-                        const [room, order] = await Promise.all([
-                            tx.room.findFirst({
-                                where: {
-                                    assigned_room_boy_id: staffId,
-                                    is_active: true,
-                                },
-                                select: { id: true },
-                            }),
-                            tx.laundry_order.findFirst({
-                                where: {
-                                    status: {
-                                        in: [
-                                            'REQUESTED',
-                                            'RECEIVED',
-                                            'PROCESSING',
-                                            'READY',
-                                        ],
-                                    },
-                                    OR: [
-                                        { intake_staff_id: staffId },
-                                        { processing_staff_id: staffId },
-                                    ],
-                                },
-                                select: { id: true },
-                            }),
-                        ]);
-                        if (room || order)
-                            throw new ConflictException(
-                                'Reassign rooms and open orders before changing role',
-                            );
+                        await this.ensureNoAssignments(tx, staffId);
                     }
                     const updated = await tx.staff_user.update({
                         where: { id: staffId },

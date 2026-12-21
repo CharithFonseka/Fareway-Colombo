@@ -37,6 +37,7 @@ interface AuthContextValue {
     ) => Promise<void>
     signOut: () => void
     retry: () => void
+    refreshProfile: () => Promise<void>
     request: <T>(
         path: string,
         options?: Omit<ApiRequestOptions, 'accessToken'>,
@@ -296,6 +297,16 @@ export function AuthProvider({
         [state.status, endSession],
     )
 
+    const refreshProfile = useCallback(async () => {
+        const session = activeSession.current
+        if (!session) return
+        const user = await request<StaffProfile>('/staff/me')
+        if (activeSession.current?.accessToken === session.accessToken) {
+            setState(current => current.status === 'signed-in' &&
+                current.session.accessToken === session.accessToken ? { ...current, user } : current)
+        }
+    }, [request])
+
     function retry() {
         setState((current) =>
             current.status === 'unavailable'
@@ -314,6 +325,7 @@ export function AuthProvider({
                 signIn,
                 signOut: () => endSession(),
                 retry,
+                refreshProfile,
                 request,
             }}
         >

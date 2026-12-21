@@ -33,3 +33,8 @@ export type CreateStayInput = z.infer<typeof createStaySchema>;
 
 export const duplicateOverrideSchema = z.strictObject({ reason: z.string().trim().min(1).max(300) });
 export type DuplicateOverrideInput = z.infer<typeof duplicateOverrideSchema>;
+
+export const guestLookupSchema = z.object({
+    search: z.string().trim().max(120).optional(),
+});
+export type GuestLookupInput = z.infer<typeof guestLookupSchema>;

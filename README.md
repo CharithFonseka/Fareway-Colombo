@@ -68,6 +68,8 @@ These endpoints complement the existing order and billing mutation endpoints.
 | `POST /ordering/quote` | Public guest or walk-in estimate using QR, tier and item selections. |
 | `POST /staff/workspace/quote` | Role-scoped estimate, including corporate contract rates for eligible billing staff. |
 | `GET /staff/workspace/orders` and `/orders/:id` | Role- and assignment-scoped order lookup and timeline. |
+| `GET /staff`, `PUT /staff/:id/permissions` | Admin directory with active grants and atomic permission-set updates including expected current grants. |
+| `GET /hotel/stays/active`, `/hotel/guests`, `/hotel/qr/directory` | Active stay blockers, guest search, and one QR metadata row per room/counter. |
 | `GET /staff/workspace/assigned-stays` | Room boy's assigned active stays. |
 | `GET /staff/workspace/customers` | Admin/cashier walk-in and corporate lookup. |
 | `GET /staff/workspace/invoices` and `/invoices/:id` | Admin/cashier invoices and server-calculated balances. |
@@ -84,3 +86,8 @@ The Admin dashboard includes priority order exceptions, pending folio and failed
 notification previews, and current high-value approval review counts. Quotes are estimates and the server recalculates
 the charge during the normal billing transaction. Public corporate ordering
 does not disclose private contract rates based solely on a typed email address.
+
+QR issuance returns the raw token once. The web QR management screen generates a
+locally rendered code for the current deployment's `/order#qr=...` entry route.
+Existing code tokens are not retrievable; rotate to print a replacement. Customer
+order submission screens are implemented in the customer-ordering milestone.

@@ -157,15 +157,49 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                     .post('/auth/token')
                     .send({ username, password })
                     .expect(200);
-                const token: string =
-                    response.body.accessToken ?? response.body.access_token;
+                const token: string = response.body.accessToken;
                 expect(typeof token).toBe('string');
+                expect(typeof response.body.expiresIn).toBe('number');
+                expect(response.body.expiresIn).toBeGreaterThan(0);
                 return `Bearer ${token}`;
             }
             const adminAuth = await login(admin.username);
             const roomAuth = await login(roomBoy.username);
             const cashierAuth = await login(cashier.username);
             const laundryAuth = await login(laundry.username);
+            const directory = await http.get('/staff').set('Authorization', adminAuth).expect(200);
+            expect(directory.body).toEqual(expect.arrayContaining([
+                expect.objectContaining({ id: cashier.id, permissions: ['APPLY_DISCOUNTS'] }),
+            ]));
+            await http.put(`/staff/${cashier.id}/permissions`)
+                .set('Authorization', adminAuth)
+                .send({ expectedPermissions: ['APPLY_DISCOUNTS'], permissions: ['APPLY_DISCOUNTS', 'ADJUST_INVOICES'] })
+                .expect(200, { permissions: ['APPLY_DISCOUNTS', 'ADJUST_INVOICES'] });
+            await http.put(`/staff/${cashier.id}/permissions`)
+                .set('Authorization', adminAuth)
+                .send({ expectedPermissions: ['APPLY_DISCOUNTS'], permissions: [] })
+                .expect(409);
+            await http.put(`/staff/${cashier.id}/permissions`)
+                .set('Authorization', adminAuth)
+                .send({ expectedPermissions: ['APPLY_DISCOUNTS', 'ADJUST_INVOICES'], permissions: ['APPLY_DISCOUNTS'] })
+                .expect(200);
+            expect(await prisma.staff_permission_grant.count({
+                where: { staff_user_id: cashier.id, revoked_at: null },
+            })).toBe(1);
+            await http.patch(`/staff/${roomBoy.id}/deactivate`)
+                .set('Authorization', adminAuth).expect(409);
+            const guestMatches = await http.get('/hotel/guests?search=Test%20guest').set('Authorization', adminAuth).expect(200);
+            expect(guestMatches.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: guest.id })]));
+            const qrDirectory = await http.get('/hotel/qr/directory').set('Authorization', adminAuth).expect(200);
+            expect(qrDirectory.body).toEqual(expect.arrayContaining([
+                expect.objectContaining({ kind: 'ROOM', roomId: room.id, code: null }),
+                expect.objectContaining({ kind: 'COUNTER', code: expect.objectContaining({ id: qr.id }) }),
+            ]));
+            const roomQr = await http.post(`/hotel/rooms/${room.id}/qr/rotate`).set('Authorization', adminAuth).expect(201);
+            await http.post('/ordering/qr').send({ qrToken: roomQr.body.token })
+                .expect(201, { kind: 'ROOM', roomNo: room.room_no, customerTypes: ['GUEST'] });
+            await http.patch(`/hotel/qr/${roomQr.body.id}/deactivate`).set('Authorization', adminAuth).expect(200);
+            await http.post('/ordering/qr').send({ qrToken: roomQr.body.token }).expect(404);
             await http
                 .patch(`/staff/${cashier.id}`)
                 .set('Authorization', cashierAuth)
@@ -268,11 +302,58 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                         items: [{ orderItemId: line.id, verifiedQuantity: 2 }],
                     })
                     .expect(201);
+                const awaitingAssignment = await http
+                    .get('/staff/workspace/orders?attention=unassigned&status=RECEIVED&limit=10')
+                    .set('Authorization', adminAuth)
+                    .expect(200);
+                expect(awaitingAssignment.body.rows.map((row: { id: string }) => row.id)).toContain(orderId);
+                const dashboard = await http
+                    .get('/staff/workspace/dashboard')
+                    .set('Authorization', adminAuth)
+                    .expect(200);
+                expect(dashboard.body.unassigned).toBeGreaterThan(0);
+                expect(dashboard.body.exceptions).toEqual(expect.arrayContaining([
+                    expect.objectContaining({ id: orderId, kind: 'unassigned' }),
+                ]));
+                await http
+                    .post(`/staff/processing/orders/${orderId}/assign`)
+                    .set('Authorization', cashierAuth)
+                    .send({ staffId: laundry.id })
+                    .expect(403);
+                await http
+                    .post(`/staff/processing/orders/${orderId}/assign`)
+                    .set('Authorization', adminAuth)
+                    .send({ staffId: cashier.id })
+                    .expect(404);
                 await http
                     .post(`/staff/processing/orders/${orderId}/assign`)
                     .set('Authorization', adminAuth)
                     .send({ staffId: laundry.id })
                     .expect(201);
+                await http
+                    .post(`/staff/processing/orders/${orderId}/assign`)
+                    .set('Authorization', adminAuth)
+                    .send({ staffId: laundry.id })
+                    .expect(409);
+                const detail = await http
+                    .get(`/staff/workspace/orders/${orderId}`)
+                    .set('Authorization', adminAuth)
+                    .expect(200);
+                expect(detail.body.processing_staff_id).toBe(laundry.id);
+                expect(detail.body.adminDetails.items).toEqual(expect.arrayContaining([
+                    expect.objectContaining({ id: line.id, unitPriceLkr: '250.00' }),
+                ]));
+                expect(JSON.stringify(detail.body)).not.toContain('photo_object_key');
+                const workerDetail = await http
+                    .get(`/staff/workspace/orders/${orderId}`)
+                    .set('Authorization', laundryAuth)
+                    .expect(200);
+                expect(workerDetail.body).not.toHaveProperty('adminDetails');
+                const filtered = await http
+                    .get(`/staff/workspace/orders?staffId=${laundry.id}&tierId=${tier.id}&status=RECEIVED`)
+                    .set('Authorization', adminAuth)
+                    .expect(200);
+                expect(filtered.body.rows.map((row: { id: string }) => row.id)).toContain(orderId);
                 await http
                     .post(`/staff/processing/orders/${orderId}/start`)
                     .set('Authorization', laundryAuth)
@@ -329,10 +410,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 .set('Authorization', roomAuth)
                 .expect(200);
             expect(guestQueue.body.total).toBe(1);
+            const activeWithOrder = await http.get('/hotel/stays/active').set('Authorization', adminAuth).expect(200);
+            expect(activeWithOrder.body[0].laundry_order_laundry_order_guest_stay_id_customer_idToguest_stay)
+                .toEqual(expect.arrayContaining([expect.objectContaining({ id: guestOrder.body.orderId })]));
+
             await http
                 .patch(`/hotel/stays/${stay.id}/check-out`)
                 .set('Authorization', adminAuth)
                 .expect(409);
+            const categoryQueue = await http
+                .get('/staff/workspace/orders?category=GUEST&status=REQUESTED')
+                .set('Authorization', adminAuth)
+                .expect(200);
+            expect(categoryQueue.body.total).toBe(1);
+            expect(categoryQueue.body.rows[0].id).toBe(guestOrder.body.orderId);
             const guestHandoff = await ready(guestOrder.body.orderId, roomAuth);
             await http
                 .post(`/staff/guest/orders/${guestOrder.body.orderId}/deliver`)
@@ -346,6 +437,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             const folio = await prisma.folio_posting.findFirstOrThrow({
                 where: { guest_stay_id: stay.id },
             });
+            const activeWithFolio = await http.get('/hotel/stays/active').set('Authorization', adminAuth).expect(200);
+            expect(activeWithFolio.body[0].pendingFolioTotalLkr).toBe('550.00');
+
             await http
                 .post(`/staff/billing/folios/${folio.id}/confirm`)
                 .set('Authorization', cashierAuth)

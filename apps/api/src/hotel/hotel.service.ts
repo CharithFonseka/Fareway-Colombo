@@ -174,7 +174,7 @@ export class HotelService {
 
     async listActiveStays(actor: StaffPrincipal) {
         await this.requireAdmin(this.prisma, actor.id);
-        return this.prisma.guest_stay.findMany({
+        const stays = await this.prisma.guest_stay.findMany({
             where: { checked_out_at: null },
             select: {
                 id: true,
@@ -195,9 +195,63 @@ export class HotelService {
                         email: true,
                     },
                 },
+                laundry_order_laundry_order_guest_stay_id_customer_idToguest_stay: {
+                    where: { status: { in: ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY'] } },
+                    select: { id: true, order_ref: true, status: true, due_at: true },
+                    orderBy: { submitted_at: 'asc' },
+                },
+                folio_posting: {
+                    where: { status: { not: 'POSTED' },
+                        invoice_folio_posting_invoice_idToinvoice: { status: { not: 'CANCELLED' } } },
+                    select: { id: true, status: true, amount_lkr: true,
+                        invoice_folio_posting_invoice_idToinvoice: { select: { invoice_no: true } } },
+                },
             },
             orderBy: { checked_in_at: 'desc' },
         });
+        return stays.map(stay => ({
+            ...stay,
+            pendingFolioTotalLkr: stay.folio_posting
+                .reduce((total, folio) => total.plus(folio.amount_lkr), new Prisma.Decimal(0))
+                .toFixed(2),
+        }));
+    }
+
+    async lookupGuests(actor: StaffPrincipal, search?: string) {
+        await this.requireAdmin(this.prisma, actor.id);
+        return this.prisma.customer.findMany({
+            where: { customer_type: 'GUEST', is_active: true,
+                ...(search ? { OR: [
+                    { name: { contains: search, mode: 'insensitive' as const } },
+                    { mobile: { contains: search } },
+                    { email: { contains: search, mode: 'insensitive' as const } },
+                ] } : {}),
+            },
+            select: { id: true, name: true, mobile: true, email: true },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }], take: 50,
+        });
+    }
+
+    async qrDirectory(actor: StaffPrincipal) {
+        await this.requireAdmin(this.prisma, actor.id);
+        const [rooms, codes] = await Promise.all([
+            this.prisma.room.findMany({
+                select: { id: true, room_no: true, is_active: true },
+                orderBy: { room_no: 'asc' },
+            }),
+            this.prisma.qr_code.findMany({
+                distinct: ['qr_kind', 'room_id'],
+                orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+                select: { id: true, qr_kind: true, room_id: true, created_at: true, revoked_at: true },
+            }),
+        ]);
+        const roomCodes = new Map(codes.filter(code => code.qr_kind === 'ROOM').map(code => [code.room_id, code]));
+        return [
+            ...rooms.map(room => ({ kind: 'ROOM' as const, roomId: room.id,
+                label: 'Room ' + room.room_no, enabled: room.is_active, code: roomCodes.get(room.id) ?? null })),
+            { kind: 'COUNTER' as const, roomId: null, label: 'Main counter', enabled: true,
+                code: codes.find(code => code.qr_kind === 'COUNTER') ?? null },
+        ];
     }
 
     async createStay(actor: StaffPrincipal, input: CreateStayInput) {

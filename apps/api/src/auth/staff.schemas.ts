@@ -52,3 +52,12 @@ export const grantPermissionSchema = z
     .object({ permissionCode: permissionCodeSchema })
     .strict();
 export type GrantPermissionInput = z.infer<typeof grantPermissionSchema>;
+
+const permissionSetSchema = z.array(permissionCodeSchema).max(6)
+    .refine(codes => new Set(codes).size === codes.length, 'Duplicate permission code');
+
+export const replacePermissionsSchema = z.strictObject({
+    expectedPermissions: permissionSetSchema,
+    permissions: permissionSetSchema,
+});
+export type ReplacePermissionsInput = z.infer<typeof replacePermissionsSchema>;

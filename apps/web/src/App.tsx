@@ -18,11 +18,20 @@ import { HomePage } from './pages/HomePage'
 import { PlaceholderPage } from './pages/PlaceholderPage'
 import { LoginPage } from './pages/staff/LoginPage'
 import { AccountPage } from './pages/staff/AccountPage'
+import { StaffAccountsPage } from './pages/staff/StaffAccountsPage'
+import { HotelManagementPage } from './pages/staff/HotelManagementPage'
+import { QrManagementPage } from './pages/staff/QrManagementPage'
+import { QrEntryPage } from './pages/QrEntryPage'
 import { StaffHomePage } from './pages/staff/StaffHomePage'
 import { StaffModulePage } from './pages/staff/StaffModulePage'
 
 import './App.css'
 import { Orders } from './pages/staff/Operations'
+import type { ComponentType } from 'react'
+
+const implementedModules: Record<string, ComponentType> = {
+  orders: Orders, team: StaffAccountsPage, hotel: HotelManagementPage, qr: QrManagementPage,
+}
 
 function App() {
   return (
@@ -30,6 +39,7 @@ function App() {
       <AuthProvider>
         <Routes>
           <Route path="staff/login" element={<LoginPage />} />
+          <Route path="order" element={<QrEntryPage />} />
           <Route element={<MainLayout />}>
             <Route index element={<HomePage />} />
 
@@ -105,19 +115,18 @@ function App() {
                 element={<StaffHomePage />}
               />
 
-              {staffModules.map((module) => (
-                <Route
-                  key={module.path}
-                  path={module.path === 'orders' ? 'orders/:id?' : module.path}
-                  element={
-                    <RequireModule module={module}>
-                      {module.path === 'orders'
-                        ? <Orders />
-                        : <StaffModulePage title={module.title} />}
-                    </RequireModule>
-                  }
-                />
-              ))}
+              {staffModules.map((module) => {
+                const Page = implementedModules[module.path]
+                return (
+                  <Route
+                    key={module.path}
+                    path={module.path === 'orders' ? 'orders/:id?' : module.path}
+                    element={<RequireModule module={module}>
+                      {Page ? <Page /> : <StaffModulePage title={module.title} />}
+                    </RequireModule>}
+                  />
+                )
+              })}
 
               <Route
                 path="*"
