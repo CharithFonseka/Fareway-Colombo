@@ -22,5 +22,6 @@ export const walkInCollectionSchema = paidHandoffSchema.extend({
         z.strictObject({ method: z.literal('BANK_TRANSFER'), bankReference: z.string().trim().min(1).max(100), amountLkr: z.string().regex(/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/) }),
     ])).min(1).max(20).optional(),
     discount: applyDiscountSchema.optional(),
+    expectedPayableLkr: z.string().regex(/^(0|[1-9]\d{0,9})(\.\d{1,2})?$/).optional(),
 }).refine((value) => !(value.payment && value.payments), 'Choose a single payment or split payments');
 export type WalkInCollectionInput = z.infer<typeof walkInCollectionSchema>;

@@ -32,6 +32,8 @@ export const invoiceSearchSchema = searchSchema.extend({
     from: z.iso.date().optional(),
     to: z.iso.date().optional(),
     adjustmentsOnly: z.literal('true').optional(),
+    orderId:z.uuid().optional(),
+    periodDate:z.iso.date().optional(),
 }).refine(input => !input.from || !input.to || input.from <= input.to, 'Invalid date range');
 export type InvoiceSearchInput = z.infer<typeof invoiceSearchSchema>;
 export const orderSearchSchema = searchSchema.extend({

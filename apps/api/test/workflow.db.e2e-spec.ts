@@ -449,10 +449,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 expect(response.body.rows).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: guestOrder.body.orderId })]));
             });
             const guestHandoff = await ready(guestOrder.body.orderId, roomAuth);
+            const guestBill = await http.get(`/staff/billing/orders/${guestOrder.body.orderId}/bill-preview`).set('Authorization', roomAuth).expect(200);
+            expect(guestBill.body).toMatchObject({ totalLkr: '550.00', payableLkr: '550.00' });
+            await http.get('/staff/workspace/counter-summary').set('Authorization',roomAuth).expect(200).expect(response=>expect(response.body).toMatchObject({walkIn:0,corporate:0,guestInternal:1}));
+            await http.post(`/staff/guest/orders/${guestOrder.body.orderId}/deliver`).set('Authorization', roomAuth).send({...guestHandoff,expectedTotalLkr:'1',expectedTaxRateId:guestBill.body.taxRateId}).expect(409);
             await http
                 .post(`/staff/guest/orders/${guestOrder.body.orderId}/deliver`)
                 .set('Authorization', roomAuth)
-                .send(guestHandoff)
+                .send({...guestHandoff,expectedTotalLkr:guestBill.body.totalLkr,expectedTaxRateId:guestBill.body.taxRateId})
                 .expect(201);
             await http
                 .patch(`/hotel/stays/${stay.id}/check-out`)
@@ -463,12 +467,16 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             });
             const activeWithFolio = await http.get('/hotel/stays/active').set('Authorization', adminAuth).expect(200);
             expect(activeWithFolio.body[0].pendingFolioTotalLkr).toBe('550.00');
+            await http.get('/staff/billing/folios?status=PENDING').set('Authorization', cashierAuth).expect(200).expect(response=>expect(response.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({id:folio.id,pendingLkr:'550.00',checkoutBlocked:true})])));
+            await http.get('/staff/billing/folios').set('Authorization',roomAuth).expect(403);
+            await http.post(`/staff/billing/folios/${folio.id}/confirm`).set('Authorization',cashierAuth).send({expectedAmountLkr:'1',expectedStayId:stay.id}).expect(409);
 
             await http
                 .post(`/staff/billing/folios/${folio.id}/confirm`)
                 .set('Authorization', cashierAuth)
-                .send({ externalReference: 'TEST-FOLIO' })
+                .send({ externalReference: 'TEST-FOLIO',expectedAmountLkr:'550.00',expectedStayId:stay.id })
                 .expect(201);
+            await http.get('/staff/billing/folios?status=POSTED').set('Authorization',cashierAuth).expect(200).expect(response=>expect(response.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({id:folio.id,pendingLkr:'0.00',checkoutBlocked:false})])));
             await http
                 .patch(`/hotel/stays/${stay.id}/check-out`)
                 .set('Authorization', adminAuth)
@@ -497,6 +505,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             await http.put('/staff/billing/approval-threshold').set('Authorization', adminAuth).send({ thresholdLkr: '100.00' }).expect(200);
             await http.post(`/staff/${admin.id}/permissions`).set('Authorization', adminAuth).send({ permissionCode: 'APPROVE_HIGH_VALUE_ORDER' }).expect(201);
             await http.post(`/staff/billing/orders/${walkIn.body.orderId}/request-approval`).set('Authorization', cashierAuth).expect(201);
+            await http.get(`/staff/billing/orders/${walkIn.body.orderId}/bill-preview`).set('Authorization', cashierAuth).expect(200).expect(response=>expect(response.body).toMatchObject({required:true,approved:null,requestedAt:expect.any(String)}));
             await http.get('/staff/workspace/approvals?status=PENDING').set('Authorization', adminAuth).expect(200).expect(response => {
                 expect(response.body.total).toBe(1);
                 expect(response.body.requests[0]).toMatchObject({ id: walkIn.body.orderId });
@@ -529,11 +538,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                     })
                 ).status,
             ).toBe('READY');
+            const reviewed = await http.post(`/staff/billing/orders/${walkIn.body.orderId}/bill-preview`).set('Authorization',cashierAuth).send({discount:{type:'MANUAL_DISCOUNT',amountLkr:'50',expectedPayableLkr:'550',reason:'Test discount'}}).expect(201);
+            expect(reviewed.body).toMatchObject({totalLkr:'550.00',payableLkr:'500.00',discountLkr:'50.00'});
+            await http.post(`/staff/walk-in/orders/${walkIn.body.orderId}/collect`).set('Authorization',cashierAuth).send({...handoff,expectedTotalLkr:'1',expectedTaxRateId:reviewed.body.taxRateId,payments:[{method:'CASH',amountLkr:'550'}]}).expect(409);
             const collect = await http
                 .post(`/staff/walk-in/orders/${walkIn.body.orderId}/collect`)
                 .set('Authorization', cashierAuth)
                 .send({
                     ...handoff,
+                    expectedTotalLkr:reviewed.body.totalLkr,expectedTaxRateId:reviewed.body.taxRateId,expectedPayableLkr:reviewed.body.payableLkr,
                     discount: {
                         type: 'MANUAL_DISCOUNT',
                         amountLkr: '50',
@@ -554,6 +567,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 .set('Authorization', cashierAuth)
                 .expect(200);
             expect(invoiceLookup.body.payment).toHaveLength(2);
+            expect(invoiceLookup.body.payment).toEqual(expect.arrayContaining([expect.objectContaining({method:'CARD',maskedReference:'•••• 1234'})]));
+            expect(invoiceLookup.body.payment[0]).not.toHaveProperty('card_last4');
+            await http.get(`/staff/workspace/invoices?orderId=${walkIn.body.orderId}`).set('Authorization',cashierAuth).expect(200).expect(response=>expect(response.body).toEqual([expect.objectContaining({id:collect.body.invoiceId})]));
             expect(invoiceLookup.body).not.toHaveProperty('access_token_hash');
             expect(
                 await prisma.payment.count({
@@ -607,6 +623,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 qrOrder.body.orderId,
                 cashierAuth,
             );
+            await http.get(`/staff/billing/orders/${qrOrder.body.orderId}/bill-preview`).set('Authorization',cashierAuth).expect(200).expect(response=>expect(response.body.company).toMatchObject({registered_email:account.registered_email,billing_cycle:'DAILY'}));
             await http
                 .post(`/staff/corporate/orders/${qrOrder.body.orderId}/collect`)
                 .set('Authorization', cashierAuth)
@@ -685,6 +702,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: '1' }).expect(409);
             const issuedCycle = await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: previewCycle.body.totalLkr }).expect(201);
             expect(issuedCycle.body.totalLkr).toBe(previewCycle.body.totalLkr);
+            await http.get(`/staff/workspace/invoices?periodDate=${previousDay}`).set('Authorization',cashierAuth).expect(200).expect(response=>expect(response.body).toEqual([expect.objectContaining({id:issuedCycle.body.invoiceId})]));
             expect(await prisma.notification.count({ where: { invoice_id: issuedCycle.body.invoiceId, event_name: 'CORPORATE_INVOICE_EMAIL', status: 'PENDING' } })).toBe(1);
             await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: previewCycle.body.totalLkr }).expect(409);
             for (const permissionCode of ['APPLY_DISCOUNTS', 'ADJUST_INVOICES', 'CLOSE_DAY']) {
@@ -702,10 +720,27 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             await http.get('/staff/billing/coupons').set('Authorization', adminAuth).expect(200).expect(response => {
                 expect(response.body[0].invoice_adjustment.invoice_id).toBe(issuedCycle.body.invoiceId);
             });
+            const counterCoupon=await http.post('/staff/billing/coupons').set('Authorization',adminAuth).send({code:'COUNTER50',discountType:'FIXED',discountValue:'50',validFrom:past.toISOString(),validUntil:effectiveFrom}).expect(201);
+            const couponOrder=await http.post('/staff/orders/walk-in').set('Authorization',cashierAuth).send({...input,name:'Updated walk-in',mobile:'+94771234567'}).expect(201);
+            const couponHandoff=await ready(couponOrder.body.orderId,cashierAuth);
+            const couponDraft={type:'COUPON',couponCode:'COUNTER50',expectedPayableLkr:'550',reason:'Counter coupon'};
+            const couponPreview=await http.post(`/staff/billing/orders/${couponOrder.body.orderId}/bill-preview`).set('Authorization',cashierAuth).send({discount:couponDraft}).expect(201);
+            expect(couponPreview.body.payableLkr).toBe('500.00');
+            expect(await prisma.invoice_adjustment.count({where:{coupon_id:counterCoupon.body.id}})).toBe(0);
+            await http.post(`/staff/walk-in/orders/${couponOrder.body.orderId}/collect`).set('Authorization',cashierAuth).send({...couponHandoff,discount:couponDraft,expectedTotalLkr:couponPreview.body.totalLkr,expectedTaxRateId:couponPreview.body.taxRateId,expectedPayableLkr:couponPreview.body.payableLkr,payments:[{method:'BANK_TRANSFER',amountLkr:'500',bankReference:'COUNTER-BANK'}]}).expect(201);
+            expect(await prisma.invoice_adjustment.count({where:{coupon_id:counterCoupon.body.id}})).toBe(1);
             await http.get(`/staff/workspace/invoices?invoiceType=CORPORATE&adjustmentsOnly=true&from=${day}&to=${day}`).set('Authorization', adminAuth).expect(200).expect(response => {
                 expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: issuedCycle.body.invoiceId, payableLkr: (Number(corrected)-20).toFixed(2) })]));
             });
             expect((await prisma.invoice.findUniqueOrThrow({ where: { id: issuedCycle.body.invoiceId } })).total_lkr.toFixed(2)).toBe(issuedCycle.body.totalLkr);
+            const settlementPath=`/staff/billing/corporate/invoices/${issuedCycle.body.invoiceId}/settle`;
+            const payable=(Number(corrected)-20).toFixed(2);
+            await http.post(settlementPath).set('Authorization',cashierAuth).send({expectedOutstandingLkr:'1',payment:{method:'BANK_TRANSFER',amountLkr:'100',bankReference:'TEST-BANK-1234'}}).expect(409);
+            await http.post(settlementPath).set('Authorization',cashierAuth).send({expectedOutstandingLkr:payable,payment:{method:'BANK_TRANSFER',amountLkr:'100',bankReference:'TEST-BANK-1234'}}).expect(201);
+            const remaining=(Number(payable)-100).toFixed(2);
+            await http.get(`/staff/workspace/invoices/${issuedCycle.body.invoiceId}`).set('Authorization',cashierAuth).expect(200).expect(response=>expect(response.body).toMatchObject({status:'PART_PAID',outstandingLkr:remaining,payment:expect.arrayContaining([expect.objectContaining({maskedReference:'•••• 1234'})])}));
+            await http.post(settlementPath).set('Authorization',cashierAuth).send({expectedOutstandingLkr:remaining,payment:{method:'CARD',amountLkr:remaining,cardLast4:'5678'}}).expect(201);
+            await http.get(`/staff/workspace/invoices/${issuedCycle.body.invoiceId}`).set('Authorization',cashierAuth).expect(200).expect(response=>expect(response.body).toMatchObject({status:'PAID',outstandingLkr:'0.00'}));
             await http.get('/staff/workspace/customers?category=WALK_IN&mobile=%2B94%2077%201234567').set('Authorization',cashierAuth).expect(200).expect(response=>{
                 expect(response.body).toEqual([expect.objectContaining({id:customer.id})]);
             });

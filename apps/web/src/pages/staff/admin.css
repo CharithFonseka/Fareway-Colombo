@@ -139,12 +139,26 @@
 .metric-card.reconciled-metric strong { color: var(--color-success); }
 .admin-page td small { display: block; color: var(--color-muted); margin-top: 4px; }
 .admin-page .config-fields:not(fieldset) { display: grid; gap: 16px; }
+.billing-total { color: var(--color-primary); font-size: 1.5rem; }
+.receipt-workspace { max-width: 640px; margin: 48px auto; }
+.receipt-panel { max-width: 640px; margin-inline: auto; }
+.receipt-panel .card h3 { overflow-wrap: anywhere; }
+.receipt-panel .full-width + .full-width { margin-top: 12px; }
 @media print {
     body:has(.financial-print) * { visibility: hidden; }
     body:has(.financial-print) .financial-print,
     body:has(.financial-print) .financial-print * { visibility: visible; }
     body:has(.financial-print) .financial-print { position: absolute; inset: 0 auto auto 0; width: 100%; }
     body:has(.financial-print) .financial-print .button { display: none; }
+    body:has(.billing-preview-print) * { visibility: hidden; }
+    body:has(.billing-preview-print) .billing-preview-print,
+    body:has(.billing-preview-print) .billing-preview-print * { visibility: visible; }
+    body:has(.billing-preview-print) .operations { position: absolute; inset: 0; width: 100%; padding: 0; }
+    body:has(.billing-preview-print) .operations > :not(.admin-split),
+    body:has(.billing-preview-print) .admin-side > :not(.billing-preview-print),
+    body:has(.billing-preview-print) .billing-preview-print .button { display: none; }
+    body:has(.billing-preview-print) .admin-split { display: block; }
+    body:has(.billing-preview-print) .billing-preview-print { margin-bottom: 12px; }
 }
 @media (max-width: 1150px) {
     .admin-page .day-end-reconciliation { grid-template-columns: minmax(0,1fr); }

@@ -45,12 +45,13 @@ import {lazy,Suspense,type ComponentType} from 'react'
 
 const CounterNewOrderPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.CounterNewOrderPage})))
 const InternalLaundryPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.InternalLaundryPage})))
+const GuestFolioPage=lazy(()=>import('./pages/staff/GuestFolioPage').then(module=>({default:module.GuestFolioPage})))
 
 const implementedModules: Record<string, ComponentType> = {
   orders: Orders, team: StaffAccountsPage, hotel: HotelManagementPage, qr: QrManagementPage,
   customers: CustomersPage, corporate: CorporateAccountsPage, catalog: CatalogPage, tiers: TiersPage, pricing: PricingPage, 'billing-config': BillingConfigurationPage,
   approvals: ApprovalCentrePage, 'corporate-billing': CorporateBillingPage,
-  billing: FinancialRecordsPage, 'day-end': DayEndPage,
+  billing: FinancialRecordsPage, folios: GuestFolioPage, 'day-end': DayEndPage,
   reports: ReportsPage, 'notification-delivery': NotificationMonitorPage, audit: AuditHistoryPage, notifications: StaffNotificationsPage,
   intake: CounterIntakePage, 'new-order': CounterNewOrderPage, internal: InternalLaundryPage, handoff: CounterHandoffPage,
 }

@@ -104,6 +104,7 @@ const invoiceSelect = {
     total_lkr: true,
     customer: { select: { id: true, name: true, customer_type: true } },
     guest_stay_id: true,
+    folio_posting_folio_posting_invoice_idToinvoice:{select:{id:true,status:true,method:true,amount_lkr:true,posted_at:true}},
     invoice_line: {
         select: {
             description: true,
@@ -111,6 +112,8 @@ const invoiceSelect = {
             unit_price_lkr: true,
             amount_lkr: true,
             order_id: true,
+            line_type:true,
+            laundry_order:{select:{order_ref:true}},
         },
     },
     invoice_adjustment: {
@@ -128,6 +131,8 @@ const invoiceSelect = {
             status: true,
             amount_lkr: true,
             recorded_at: true,
+            card_last4:true,
+            bank_reference:true,
         },
     },
 } satisfies Prisma.invoiceSelect;
@@ -147,6 +152,7 @@ function invoiceWithBalance(record: InvoiceRecord) {
         );
     return {
         ...record,
+        payment:record.payment.map(({card_last4,bank_reference,...payment})=>({...payment,maskedReference:card_last4?'•••• '+card_last4:bank_reference?'•••• '+bank_reference.slice(-4):null})),
         payableLkr: payable.toFixed(2),
         paidLkr: paid.toFixed(2),
         outstandingLkr: payable.minus(paid).toFixed(2),
@@ -524,7 +530,7 @@ export class WorkspaceService {
     }
 
     async counterSummary(actor: StaffPrincipal) {
-        this.require(actor,['CASHIER']);
+        this.require(actor,['CASHIER','ROOM_BOY']);
         const scope=this.orderScope(actor);
         const active=await this.prisma.laundry_order.groupBy({by:['status'],where:{AND:[scope,{status:{in:openStatuses}}]},_count:{_all:true}});
         const [newQr,walkIn,corporate,guestInternal]=await Promise.all([
@@ -685,6 +691,8 @@ export class WorkspaceService {
             where: {
                 ...(q.status ? { status: q.status } : {}),
                 ...(q.invoiceType ? { invoice_type: q.invoiceType } : {}),
+                ...(q.orderId?{invoice_line:{some:{order_id:q.orderId}}}:{}),
+                ...(q.periodDate?{period_start:{lte:new Date(q.periodDate+'T00:00:00Z')},period_end:{gte:new Date(q.periodDate+'T00:00:00Z')}}:{}),
                 ...(q.adjustmentsOnly ? { invoice_adjustment: { some: {} } } : {}),
                 ...(q.from || q.to ? { issued_at: {
                     ...(q.from ? { gte: new Date(q.from+'T00:00:00+05:30') } : {}),
@@ -707,6 +715,7 @@ export class WorkspaceService {
                                       },
                                   },
                               },
+                              {invoice_line:{some:{laundry_order:{order_ref:{contains:q.search,mode:'insensitive'}}}}},
                           ],
                       }
                     : {}),

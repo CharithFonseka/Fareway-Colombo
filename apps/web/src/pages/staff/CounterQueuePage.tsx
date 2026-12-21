@@ -48,15 +48,15 @@ export function CounterIntakePage() {
 export function CounterHandoffPage() {
     const { state } = useAuth()
     const { id } = useParams()
-    if (state.status !== 'signed-in' || state.user.role !== 'CASHIER')
+    if (state.status !== 'signed-in' || !['CASHIER','ROOM_BOY'].includes(state.user.role))
         return <StaffModulePage title="Delivery & collection" />
-    return id ? <CounterOrderDetail key={id} id={id} handoff /> : <CounterQueuePage ready />
+    return id ? <CounterOrderDetail key={id} id={id} handoff /> : <CounterQueuePage ready roomBoy={state.user.role==='ROOM_BOY'} />
 }
 
-export function CounterQueuePage({ ready = false }: { ready?: boolean }) {
+export function CounterQueuePage({ ready = false, roomBoy = false }: { ready?: boolean; roomBoy?: boolean }) {
     const [params, setParams] = useSearchParams()
     const [search, setSearch] = useState(params.get('search') ?? '')
-    const [category, setCategory] = useState(params.get('category') ?? '')
+    const [category, setCategory] = useState(roomBoy?'GUEST':params.get('category') ?? '')
     const [status, setStatus] = useState(params.get('status') ?? 'active')
     const [source, setSource] = useState(params.get('source') ?? '')
     const [tier, setTier] = useState(''),
@@ -106,9 +106,9 @@ export function CounterQueuePage({ ready = false }: { ready?: boolean }) {
         <section className="operations admin-page">
             <header className="operation-heading">
                 <div>
-                    <h1>{ready ? 'Ready for collection' : 'Orders'}</h1>
+                    <h1>{roomBoy?'Ready for guest delivery':ready ? 'Ready for collection' : 'Orders'}</h1>
                     <p>
-                        {ready
+                        {roomBoy?'Confirm physical delivery to the assigned guest':ready
                             ? 'Confirm handoff before charging or closing'
                             : activeCount === null
                               ? 'Counter order queue'
@@ -140,7 +140,7 @@ export function CounterQueuePage({ ready = false }: { ready?: boolean }) {
             <QueryView query={summary}>
                 {(stats) => (
                     <div className={'metrics-grid ' + (ready ? 'three-metrics' : '')}>
-                        {ready
+                        {roomBoy?<div className="metric-card"><span>Assigned guest deliveries</span><strong>{stats.guestInternal}</strong><small>Ready for handoff</small></div>:ready
                             ? [
                                   {
                                       label: 'Walk-in orders',
@@ -210,12 +210,12 @@ export function CounterQueuePage({ ready = false }: { ready?: boolean }) {
                     value={search}
                     onChange={(e) => change(setSearch, e.target.value)}
                 />
-                <Filter
+                {!roomBoy&&<Filter
                     label="Customer type"
                     value={category}
                     onChange={(value) => change(setCategory, value)}
                     options={counterCategories}
-                />
+                />}
                 {!ready && (
                     <Filter
                         label="Status"
@@ -362,7 +362,7 @@ export function CounterQueuePage({ ready = false }: { ready?: boolean }) {
                                                 }
                                             >
                                                 {ready
-                                                    ? 'Review'
+                                                    ? order.is_internal ? 'Collect' : order.customer?.customer_type === 'WALK_IN' ? 'Open bill' : order.customer?.customer_type === 'GUEST' ? 'Deliver' : 'Handover'
                                                     : order.status === 'REQUESTED'
                                                       ? 'Verify'
                                                       : 'View'}{' '}

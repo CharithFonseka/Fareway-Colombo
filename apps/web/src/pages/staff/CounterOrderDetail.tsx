@@ -13,11 +13,10 @@ import {
     customerLabel,
     displayLabel,
     formatDateTime,
-    formatLkr,
     useOperationsQuery,
-    type ApprovalPreview,
 } from './operations-data'
 import type { CounterOrder } from './counter-data'
+import { CounterBillingPage, CounterReceipt } from './CounterBillingPage'
 
 type IssueType = 'MISSING' | 'DAMAGED' | 'STAINED' | 'OTHER'
 type IssueDraft = {
@@ -31,6 +30,8 @@ type LineDraft = { verifiedQuantity: number; correctionReason: string; issues: I
 
 export function CounterOrderDetail({ id, handoff = false }: { id: string; handoff?: boolean }) {
     const query = useOperationsQuery<CounterOrder>('/staff/workspace/orders/' + id)
+    const { state } = useAuth()
+    const roomBoy = state.status === 'signed-in' && state.user.role === 'ROOM_BOY'
     const location = useLocation()
     const [notice, setNotice] = useState(
         location.state?.created
@@ -40,7 +41,13 @@ export function CounterOrderDetail({ id, handoff = false }: { id: string; handof
     return (
         <section className="operations admin-page">
             <QueryView query={query}>
-                {(order) => (
+                {(order) => order.status==='READY'&&!order.is_internal ? <>
+                    <Link className="table-action" to="/staff/handoff">← Back to ready queue</Link>
+                    <CounterBillingPage order={order} onCompleted={message=>{setNotice(message);query.reload()}} onRefresh={query.reload}/>
+                </> : handoff&&!roomBoy&&!order.is_internal&&['DELIVERED','COLLECTED'].includes(order.status) ? <div className="receipt-workspace">
+                    {notice&&<p className="inline-notice success" role="status">{notice}</p>}
+                    <CounterReceipt order={order}/>
+                </div> : (
                     <>
                         <header className="operation-heading">
                             <div>
@@ -87,6 +94,7 @@ export function CounterOrderDetail({ id, handoff = false }: { id: string; handof
                         ) : (
                             <>
                                 <OrderInformation order={order} />
+                                {!roomBoy&&!order.is_internal&&['DELIVERED','COLLECTED'].includes(order.status)&&<CounterReceipt order={order}/>}
                                 {order.status === 'READY' && (
                                     <Handoff
                                         key={order.id}
@@ -662,153 +670,10 @@ function EvidenceButton({ issueId }: { issueId: string }) {
     )
 }
 
-function Handoff({ order, onCollected }: { order: CounterOrder; onCollected: () => void }) {
-    const { request } = useAuth()
-    const [counts, setCounts] = useState<Record<string, number>>({}),
-        [confirm, setConfirm] = useState(false),
-        [busy, setBusy] = useState(false),
-        [error, setError] = useState('')
-    const type = order.is_internal ? 'INTERNAL' : order.customer?.customer_type
-    const canCollect = type === 'INTERNAL' || type === 'CORPORATE'
-    const valid =
-        order.order_item.length > 0 &&
-        order.order_item.every((item) => item.verified_qty !== null && counts[item.id] === item.verified_qty)
-    async function collect() {
-        if (!valid || !canCollect || busy) return
-        setBusy(true)
-        setError('')
-        try {
-            await request(
-                '/staff/' +
-                    (type === 'INTERNAL' ? 'internal' : 'corporate') +
-                    '/orders/' +
-                    order.id +
-                    '/collect',
-                {
-                    method: 'POST',
-                    body: JSON.stringify({
-                        items: order.order_item.map((item) => ({
-                            orderItemId: item.id,
-                            handoffQuantity: counts[item.id],
-                        })),
-                    }),
-                },
-            )
-            setConfirm(false)
-            onCollected()
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Unable to confirm handoff.')
-        } finally {
-            setBusy(false)
-        }
-    }
-    return (
-        <div className="admin-split">
-            <Card title="Physical handoff">
-                <DataTable caption="Handoff counts">
-                    <thead>
-                        <tr>
-                            <th>Item</th>
-                            <th>Verified</th>
-                            <th>Actual return</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {order.order_item.map((item) => (
-                            <tr key={item.id}>
-                                <td>
-                                    {item.item_type.name} · {item.service_type.name}
-                                </td>
-                                <td>{item.verified_qty ?? '—'}</td>
-                                <td>
-                                    <input
-                                        type="number"
-                                        className="form-control counter-quantity"
-                                        aria-label={
-                                            'Return ' + item.item_type.name + ' ' + item.service_type.name
-                                        }
-                                        min={0}
-                                        step={1}
-                                        disabled={busy || !canCollect}
-                                        value={counts[item.id] ?? ''}
-                                        onChange={(e) =>
-                                            setCounts((old) => ({
-                                                ...old,
-                                                [item.id]: e.target.valueAsNumber,
-                                            }))
-                                        }
-                                    />
-                                </td>
-                            </tr>
-                        ))}
-                    </tbody>
-                </DataTable>
-                {canCollect ? (
-                    <>
-                        <p>Return quantities must match verified counts before collection.</p>
-                        <Button disabled={!valid || busy} onClick={() => setConfirm(true)}>
-                            Confirm {type === 'INTERNAL' ? 'internal collection' : 'corporate collection'}
-                        </Button>
-                    </>
-                ) : (
-                    <p>Billing and payment confirmation is the next cashier billing workflow.</p>
-                )}
-            </Card>
-            <Card title="Billing status">
-                {type === 'INTERNAL' ? (
-                    <p className="inline-notice">Internal laundry · Non-billable</p>
-                ) : type === 'CORPORATE' ? (
-                    <p>Account billing · Collected orders are included in the corporate billing cycle.</p>
-                ) : (
-                    <ApprovalPanel orderId={order.id} />
-                )}
-            </Card>
-            {confirm && (
-                <ConfirmDialog
-                    title="Confirm physical handoff"
-                    description={
-                        type === 'INTERNAL'
-                            ? 'This will complete the non-billable internal order.'
-                            : 'This will collect the order for its corporate billing cycle.'
-                    }
-                    label="Confirm collection"
-                    busy={busy}
-                    error={error}
-                    onCancel={() => setConfirm(false)}
-                    onConfirm={() => void collect()}
-                />
-            )}
-        </div>
-    )
-}
-
-function ApprovalPanel({ orderId }: { orderId: string }) {
-    const query = useOperationsQuery<ApprovalPreview>('/staff/billing/orders/' + orderId + '/approval')
-    return (
-        <QueryView query={query}>
-            {(data) => (
-                <>
-                    <dl className="record-details">
-                        <div>
-                            <dt>Estimated total</dt>
-                            <dd>{formatLkr(data.totalLkr)}</dd>
-                        </div>
-                        <div>
-                            <dt>Tax</dt>
-                            <dd>{formatLkr(data.taxLkr)}</dd>
-                        </div>
-                        <div>
-                            <dt>Approval threshold</dt>
-                            <dd>{formatLkr(data.thresholdLkr)}</dd>
-                        </div>
-                    </dl>
-                    <Badge variant={data.required && !data.approved ? 'warning' : 'success'}>
-                        {data.required && !data.approved
-                            ? 'Admin approval required'
-                            : 'Billing preview available'}
-                    </Badge>
-                </>
-            )}
-        </QueryView>
-    )
+function Handoff({order,onCollected}:{order:CounterOrder;onCollected:()=>void}) {
+    const {request}=useAuth()
+    const [counts,setCounts]=useState<Record<string,number>>({}),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('')
+    const valid=order.order_item.length>0&&order.order_item.every(item=>item.verified_qty!==null&&counts[item.id]===item.verified_qty)
+    async function collect(){if(!valid||busy)return;setBusy(true);setError('');try{await request('/staff/internal/orders/'+order.id+'/collect',{method:'POST',body:JSON.stringify({items:order.order_item.map(item=>({orderItemId:item.id,handoffQuantity:counts[item.id]}))})});setConfirm(false);onCollected()}catch(err){setError(err instanceof Error?err.message:'Unable to confirm handoff.')}finally{setBusy(false)}}
+    return <div className="admin-split"><Card title="Physical handoff"><DataTable caption="Handoff counts"><thead><tr><th>Item</th><th>Verified</th><th>Actual return</th></tr></thead><tbody>{order.order_item.map(item=><tr key={item.id}><td>{item.item_type.name} · {item.service_type.name}</td><td>{item.verified_qty??'—'}</td><td><input type="number" className="form-control counter-quantity" aria-label={'Return '+item.item_type.name+' '+item.service_type.name} min={0} step={1} disabled={busy} value={Number.isFinite(counts[item.id])?counts[item.id]:''} onChange={e=>setCounts(old=>({...old,[item.id]:e.target.valueAsNumber}))}/></td></tr>)}</tbody></DataTable><p>Return quantities must match verified counts before collection.</p><Button disabled={!valid||busy} onClick={()=>setConfirm(true)}>Confirm internal collection</Button></Card><Card title="Billing status"><p className="inline-notice">Internal laundry · Non-billable</p></Card>{confirm&&<ConfirmDialog title="Confirm physical handoff" description="This will complete the non-billable internal order." label="Confirm collection" busy={busy} error={error} onCancel={()=>setConfirm(false)} onConfirm={()=>void collect()}/>}</div>
 }

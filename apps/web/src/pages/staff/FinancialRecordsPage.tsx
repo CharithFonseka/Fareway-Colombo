@@ -16,6 +16,8 @@ interface Invoice {
     status: string
     issued_at: string
     due_at: string | null
+    period_start: string | null
+    period_end: string | null
     guest_stay_id: string | null
     customer: { id: string; name: string }
     subtotal_lkr: string
@@ -24,14 +26,15 @@ interface Invoice {
     payableLkr: string
     paidLkr: string
     outstandingLkr: string
-    invoice_line: { description: string; quantity: number; amount_lkr: string; order_id: string | null }[]
+    invoice_line: { description: string; quantity: number; amount_lkr: string; unit_price_lkr: string; order_id: string | null; laundry_order: { order_ref: string } }[]
+    folio_posting_folio_posting_invoice_idToinvoice: { status: string } | null
     invoice_adjustment: {
         adjustment_type: string
         signed_amount_lkr: string
         reason: string
         created_at: string
     }[]
-    payment: { id: string; method: string; status: string; amount_lkr: string; recorded_at: string }[]
+    payment: { id: string; method: string; status: string; amount_lkr: string; recorded_at: string; maskedReference: string | null }[]
 }
 interface Coupon {
     id: string
@@ -61,19 +64,20 @@ export function FinancialRecordsPage() {
                   { value: 'coupons', label: 'Coupons' },
                   { value: 'adjustments', label: 'Adjustments' },
               ]
-            : []),
+            : [{ value: 'split', label: 'Split payment' }, { value: 'split-customer', label: 'Split customer' }]),
         { value: 'consolidated', label: 'Consolidated' },
     ]
     return (
         <section className="operations admin-page">
             <header className="operation-heading">
                 <div>
-                    <h1>Financial records</h1>
-                    <p>Invoices, coupons and adjustments</p>
+                    <h1>{admin ? 'Financial records' : 'Invoice lookup & settlement'}</h1>
+                    <p>{admin ? 'Invoices, coupons and adjustments' : 'Review invoices and record corporate settlements.'}</p>
                 </div>
+                <div className="action-group"><Link className="button button--secondary" to="/staff/folios">Guest folios</Link>{!admin&&<Link className="button button--primary" to="/staff/handoff">Ready queue</Link>}</div>
             </header>
             <Tabs current={tab} values={tabs} onChange={setTab} />
-            {tab === 'coupons' && admin ? <Coupons /> : <InvoiceDirectory key={tab} tab={tab} />}
+            {tab === 'coupons' && admin ? <Coupons /> : tab === 'split' ? <Card title="Split payment"><p>Open a ready walk-in order to allocate its complete payable amount across cash, card and bank transfer.</p><Link className="button button--primary" to="/staff/handoff?category=WALK_IN">Open ready walk-in orders</Link></Card> : tab === 'split-customer' ? <Card title="Split bill between customers"><p>Pending accounting rules and API support.</p><Button disabled>Split customer bill</Button></Card> : <InvoiceDirectory key={tab} tab={tab} />}
         </section>
     )
 }
@@ -85,6 +89,7 @@ function InvoiceDirectory({ tab }: { tab: string }) {
         [status, setStatus] = useState(''),
         [from, setFrom] = useState(''),
         [to, setTo] = useState(''),
+        [periodDate, setPeriodDate] = useState(''),
         [offset, setOffset] = useState(0),
         [selected, setSelected] = useState(''),
         [chosen, setChosen] = useState<Invoice[]>([]),
@@ -97,6 +102,7 @@ function InvoiceDirectory({ tab }: { tab: string }) {
         ...(status ? { status } : {}),
         ...(from ? { from } : {}),
         ...(to ? { to } : {}),
+        ...(periodDate ? { periodDate } : {}),
         ...(tab === 'adjustments' ? { adjustmentsOnly: 'true' } : {}),
     })
     const invoices = useOperationsQuery<Invoice[]>('/staff/workspace/invoices?' + params)
@@ -119,7 +125,7 @@ function InvoiceDirectory({ tab }: { tab: string }) {
                 <input
                     className="form-control search-input"
                     aria-label="Search invoice"
-                    placeholder="Search invoice / customer"
+                    placeholder="Search invoice / order / customer"
                     value={search}
                     onChange={(event) => change(setSearch, event.target.value)}
                 />
@@ -161,6 +167,7 @@ function InvoiceDirectory({ tab }: { tab: string }) {
                     value={to}
                     onChange={(event) => change(setTo, event.target.value)}
                 />
+                <label className="report-field">Corporate period date<input className="form-control" type="date" value={periodDate} onChange={event=>change(setPeriodDate,event.target.value)}/></label>
                 <Button variant="secondary" onClick={invoices.reload}>
                     Refresh
                 </Button>
@@ -184,6 +191,7 @@ function InvoiceDirectory({ tab }: { tab: string }) {
                                             <th>Customer</th>
                                             <th>Payable</th>
                                             <th>Paid</th>
+                                            <th>Remaining</th>
                                             <th>Status</th>
                                         </tr>
                                     </thead>
@@ -224,6 +232,7 @@ function InvoiceDirectory({ tab }: { tab: string }) {
                                                 <td>{row.customer.name}</td>
                                                 <td>{formatLkr(row.payableLkr)}</td>
                                                 <td>{formatLkr(row.paidLkr)}</td>
+                                                <td>{formatLkr(row.outstandingLkr)}</td>
                                                 <td>
                                                     <Badge
                                                         variant={
@@ -241,7 +250,7 @@ function InvoiceDirectory({ tab }: { tab: string }) {
                                         ))}
                                         {!data.length && (
                                             <tr>
-                                                <td colSpan={tab === 'consolidated' ? 6 : 5}>
+                                                <td colSpan={tab === 'consolidated' ? 7 : 6}>
                                                     No matching invoices.
                                                 </td>
                                             </tr>
@@ -311,6 +320,9 @@ function InvoicePanel({ invoice, onSaved }: { invoice: Invoice; onSaved: (messag
                         {invoice.customer.name} · {displayLabel(invoice.invoice_type)}
                     </h3>
                     <small>Issued {formatDateTime(invoice.issued_at)}</small>
+                    {invoice.due_at&&<p>Due {formatDateTime(invoice.due_at)}</p>}
+                    {invoice.period_start&&invoice.period_end&&<p>Billing period {invoice.period_start.slice(0,10)} – {invoice.period_end.slice(0,10)}</p>}
+                    {invoice.folio_posting_folio_posting_invoice_idToinvoice&&<p>Folio posting <Badge>{displayLabel(invoice.folio_posting_folio_posting_invoice_idToinvoice.status)}</Badge></p>}
                     <dl className="record-details">
                         <div>
                             <dt>Original total</dt>
@@ -340,10 +352,11 @@ function InvoicePanel({ invoice, onSaved }: { invoice: Invoice; onSaved: (messag
                         <div className="record-details" key={index}>
                             <div>
                                 <span>
-                                    {line.description} × {line.quantity}
+                                    {line.description} × {line.quantity} · {formatLkr(line.unit_price_lkr)}
                                 </span>
                                 <strong>{formatLkr(line.amount_lkr)}</strong>
                             </div>
+                            <small>{line.laundry_order?.order_ref}</small>
                             {line.order_id && user?.role === 'ADMIN' && (
                                 <Link className="table-action" to={'/staff/orders/' + line.order_id}>
                                     Order details
@@ -373,7 +386,7 @@ function InvoicePanel({ invoice, onSaved }: { invoice: Invoice; onSaved: (messag
                             <div key={row.id} className="record-details">
                                 <div>
                                     <span>
-                                        {displayLabel(row.method)} · {displayLabel(row.status)}
+                                        {row.method==='CITY_LEDGER'?'City ledger (account credit)':displayLabel(row.method)} {row.maskedReference} · {displayLabel(row.status)}
                                     </span>
                                     <strong>{formatLkr(row.amount_lkr)}</strong>
                                 </div>
@@ -389,7 +402,7 @@ function InvoicePanel({ invoice, onSaved }: { invoice: Invoice; onSaved: (messag
                 </Card>
             </div>
             {available && (
-                <Card title="Adjustment preview">
+                <Card title={adjustment||discount?'Adjustment preview':'Settlement'}>
                     <dl className="record-details">
                         <div>
                             <dt>Original invoice</dt>
@@ -438,9 +451,6 @@ function InvoicePanel({ invoice, onSaved }: { invoice: Invoice; onSaved: (messag
                                 Apply coupon
                             </Button>
                         </>
-                    )}
-                    {!adjustment && !discount && (
-                        <p>Additional permissions are required to adjust an invoice.</p>
                     )}
                     {invoice.invoice_type === 'CORPORATE' && Number(invoice.outstandingLkr) > 0 && (
                         <Button className="full-width" onClick={() => setMode('settle')}>
@@ -515,9 +525,14 @@ function InvoicePanel({ invoice, onSaved }: { invoice: Invoice; onSaved: (messag
                             reason,
                         }
                     }}
-                    review={(payload) =>
-                        `Confirm ${mode === 'settle' ? 'settlement of ' + formatLkr((payload as { payment: { amountLkr: string } }).payment.amountLkr) : mode === 'price' ? 'corrected payable ' + formatLkr((payload as { correctedPayableLkr: string }).correctedPayableLkr) : mode === 'cancel' ? 'cancellation' : mode === 'discount' ? 'discount of ' + formatLkr((payload as { amountLkr: string }).amountLkr) : 'coupon redemption'} for ${invoice.invoice_no}.`
-                    }
+                    review={(payload) => {
+                        if(mode==='settle'){
+                            const payment=(payload as {payment:{amountLkr:string}}).payment.amountLkr
+                            const remaining=(Math.round(Number(invoice.outstandingLkr)*100)-Math.round(Number(payment)*100))/100
+                            return `Confirm settlement of ${formatLkr(payment)} for ${invoice.invoice_no}. Remaining balance ${formatLkr(remaining.toFixed(2))}.`
+                        }
+                        return `Confirm ${mode === 'price' ? 'corrected payable ' + formatLkr((payload as { correctedPayableLkr: string }).correctedPayableLkr) : mode === 'cancel' ? 'cancellation' : mode === 'discount' ? 'discount of ' + formatLkr((payload as { amountLkr: string }).amountLkr) : 'coupon redemption'} for ${invoice.invoice_no}.`
+                    }}
                     onClose={() => setMode(undefined)}
                     onSaved={() => {
                         setMode(undefined)
@@ -556,6 +571,7 @@ function InvoicePanel({ invoice, onSaved }: { invoice: Invoice; onSaved: (messag
                             name="amount"
                             type="number"
                             min={mode === 'price' ? '0' : '0.01'}
+                            max={mode === 'settle'||mode==='discount'?invoice.outstandingLkr:undefined}
                             step="0.01"
                             defaultValue={
                                 mode === 'price'

@@ -121,6 +121,7 @@ export class GuestHandoffService {
                         throw new ConflictException('Order already has invoice lines');
                     }
                     const calculated = calculateFinalInvoice(order, tax.percent);
+                    if ((input.expectedTotalLkr!==undefined && !calculated.totalLkr.eq(input.expectedTotalLkr)) || (input.expectedTaxRateId!==undefined && tax.id!==input.expectedTaxRateId)) throw new ConflictException('Billing preview changed; reload and reconfirm');
                     const approval = await requireHighValueApproval(
                         tx,
                         orderId,
