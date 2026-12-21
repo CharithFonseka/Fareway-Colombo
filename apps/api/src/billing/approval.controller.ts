@@ -23,6 +23,10 @@ import { ApprovalService } from './approval.service.js';
 export class ApprovalController {
     constructor(private readonly approvals: ApprovalService) { }
 
+    @Get('approval-threshold')
+    @Can(StaffPolicy, 'admin')
+    threshold(@CurrentUser() actor: StaffPrincipal) { return this.approvals.getThreshold(actor); }
+
     @Put('approval-threshold')
     @Can(StaffPolicy, 'admin')
     setThreshold(

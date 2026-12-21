@@ -10,6 +10,8 @@ import {
     type StaffGuestOrderInput,
     type StaffWalkInOrderInput,
     notificationPreferenceSchema,
+    updateCustomerSchema,
+    type UpdateCustomerInput,
     type NotificationPreferenceInput,
 } from './staff-orders.schemas.js';
 
@@ -40,6 +42,10 @@ export class StaffOrdersController {
     @Get('customers')
     @Can(StaffPolicy, 'admin')
     customers(@CurrentUser() actor: StaffPrincipal) { return this.orders.listCustomers(actor); }
+
+    @Patch('customers/:id')
+    @Can(StaffPolicy, 'admin')
+    updateCustomer(@CurrentUser() actor: StaffPrincipal, @Param('id', ParseUUIDPipe) id: string, @Body({ schema: updateCustomerSchema }) input: UpdateCustomerInput) { return this.orders.updateCustomer(actor, id, input); }
 
     @Patch('customers/:id/notification-preference')
     @Can(StaffPolicy, 'admin')

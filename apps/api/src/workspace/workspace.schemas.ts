@@ -8,6 +8,10 @@ export const searchSchema = z.object({
     status: z.string().trim().max(30).optional(),
 });
 export type SearchInput = z.infer<typeof searchSchema>;
+export const customerSearchSchema = searchSchema.extend({
+    category: z.enum(['WALK_IN', 'CORPORATE']).optional(),
+});
+export type CustomerSearchInput = z.infer<typeof customerSearchSchema>;
 export const orderSearchSchema = searchSchema.extend({
     status: z.enum(['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY',
         'DELIVERED', 'COLLECTED', 'CANCELLED', 'COMPLETED']).optional(),

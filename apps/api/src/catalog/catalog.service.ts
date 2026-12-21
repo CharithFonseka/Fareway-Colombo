@@ -173,7 +173,7 @@ export class CatalogService {
           const tier = await tx.service_tier.findUnique({ where: { id } });
           if (!tier) throw new NotFoundException('Service tier not found');
 
-          if (input.surchargePercent !== undefined) {
+          if (Object.keys(input).length > 0) {
             await this.requirePricePermission(tx, actor.id);
           }
 

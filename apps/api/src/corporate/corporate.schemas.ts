@@ -13,6 +13,8 @@ export const createCorporateAccountSchema = z.strictObject({
   registeredEmail: corporateEmailSchema,
   billingCycle: z.enum(['DAILY', 'MONTHLY']),
   creditDays: z.number().int().min(0).max(2_147_483_647),
+  mobile: z.string().regex(/^\+[1-9]\d{7,14}$/).nullable().optional(),
+  notificationChannel: z.enum(['EMAIL', 'WHATSAPP']).nullable().optional(),
 });
 export type CreateCorporateAccountInput = z.infer<
   typeof createCorporateAccountSchema

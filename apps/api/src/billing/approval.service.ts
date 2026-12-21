@@ -152,6 +152,12 @@ export class ApprovalService {
         return new Prisma.Decimal(setting.setting_value);
     }
 
+    async getThreshold(actor: StaffPrincipal) {
+        await this.requireStaff(this.prisma, actor.id, ['ADMIN']);
+        const setting = await this.prisma.system_setting.findUnique({ where: { setting_key: APPROVAL_THRESHOLD_KEY } });
+        return { thresholdLkr: setting?.setting_value ?? null, updatedAt: setting?.updated_at ?? null };
+    }
+
     async setThreshold(
         actor: StaffPrincipal,
         input: ApprovalThresholdInput,

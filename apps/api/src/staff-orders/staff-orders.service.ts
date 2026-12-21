@@ -15,6 +15,7 @@ import { createWalkInTracking } from '../notifications/tracking-link.js';
 import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import type {
     StaffGuestOrderInput,
+    UpdateCustomerInput,
     StaffWalkInOrderInput,
 } from './staff-orders.schemas.js';
 
@@ -345,7 +346,22 @@ export class StaffOrdersService {
 
     async listCustomers(actor: StaffPrincipal) {
         await this.requireRole(this.prisma, actor.id, 'ADMIN');
-        return this.prisma.customer.findMany({ select: { id: true, name: true, customer_type: true, mobile: true, email: true, notification_channel: true, is_active: true }, orderBy: { name: 'asc' }, take: 500 });
+        return this.prisma.customer.findMany({ select: { id: true, name: true, customer_type: true, mobile: true, email: true, notification_channel: true, is_active: true, guest_stay: { orderBy: { checked_in_at: 'desc' }, take: 1, select: { id: true, checked_out_at: true, room: { select: { room_no: true } } } }, laundry_order: { orderBy: { submitted_at: 'desc' }, take: 1, select: { id: true, order_ref: true } } }, orderBy: { name: 'asc' } });
+    }
+
+    async updateCustomer(actor: StaffPrincipal, id: string, input: UpdateCustomerInput) {
+        return this.transaction(async tx => {
+            await this.requireRole(tx, actor.id, 'ADMIN');
+            const customer = await tx.customer.findUnique({ where: { id } });
+            if (!customer || customer.customer_type === 'CORPORATE') throw new NotFoundException('Guest or walk-in customer not found');
+            const mobile = customer.customer_type === 'WALK_IN'
+                ? normalizeWalkInMobile(input.mobile ?? '') : input.mobile;
+            if ((input.channel === 'EMAIL' && !input.email) || (input.channel === 'WHATSAPP' && !/^\+[1-9]\d{7,14}$/.test(mobile ?? '')))
+                throw new ConflictException('Contact required for the selected channel');
+            await tx.customer.update({ where: { id }, data: { name: input.name, mobile, email: input.email, notification_channel: input.channel } });
+            await tx.audit_event.create({ data: { actor_staff_id: actor.id, entity_name: 'customer', entity_id: id, action: 'UPDATE_CUSTOMER', details: { fields: ['name', 'mobile', 'email', 'notification_channel'] } } });
+            return { id };
+        });
     }
 
     async setNotificationPreference(actor: StaffPrincipal, id: string, channel: 'EMAIL' | 'WHATSAPP' | null) {

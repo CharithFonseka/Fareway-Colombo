@@ -18,6 +18,7 @@ import {
     staffQuoteSchema,
     type SearchInput,
     type OrderSearchInput,
+    type CustomerSearchInput,
 } from './workspace.schemas.js';
 
 const openStatuses = ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY'];
@@ -577,13 +578,13 @@ export class WorkspaceService {
         });
     }
 
-    async customers(actor: StaffPrincipal, q: SearchInput) {
+    async customers(actor: StaffPrincipal, q: CustomerSearchInput) {
         this.require(actor, ['ADMIN', 'CASHIER']);
         const mobileSearch = q.search?.replace(/[\s().-]/g, '');
         return this.prisma.customer.findMany({
             where: {
                 is_active: true,
-                customer_type: { in: ['WALK_IN', 'CORPORATE'] },
+                customer_type: q.category ?? { in: ['WALK_IN', 'CORPORATE'] },
                 ...(q.search
                     ? {
                           OR: [
@@ -596,6 +597,7 @@ export class WorkspaceService {
                               ...(mobileSearch
                                   ? [{ mobile: { contains: mobileSearch } }]
                                   : []),
+                              { email: { contains: q.search, mode: 'insensitive' } },
                               {
                                   corporate_account: {
                                       registered_email: {
@@ -613,6 +615,10 @@ export class WorkspaceService {
                 name: true,
                 customer_type: true,
                 mobile: true,
+                email: true,
+                notification_channel: true,
+                is_active: true,
+                laundry_order: { orderBy: { submitted_at: 'desc' }, take: 1, select: { id: true, order_ref: true } },
                 corporate_account: {
                     select: {
                         id: true,
@@ -623,7 +629,7 @@ export class WorkspaceService {
                     },
                 },
             },
-            orderBy: { name: 'asc' },
+            orderBy: [{ name: 'asc' }, { id: 'asc' }],
             skip: q.offset,
             take: q.limit,
         });

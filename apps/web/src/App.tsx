@@ -21,6 +21,11 @@ import { AccountPage } from './pages/staff/AccountPage'
 import { StaffAccountsPage } from './pages/staff/StaffAccountsPage'
 import { HotelManagementPage } from './pages/staff/HotelManagementPage'
 import { QrManagementPage } from './pages/staff/QrManagementPage'
+import { CustomersPage } from './pages/staff/CustomersPage'
+import { CorporateAccountsPage } from './pages/staff/CorporateAccountsPage'
+import { CatalogPage, TiersPage } from './pages/staff/CatalogPage'
+import { PricingPage } from './pages/staff/PricingPage'
+import { BillingConfigurationPage } from './pages/staff/BillingConfigurationPage'
 import { QrEntryPage } from './pages/QrEntryPage'
 import { StaffHomePage } from './pages/staff/StaffHomePage'
 import { StaffModulePage } from './pages/staff/StaffModulePage'
@@ -31,6 +36,7 @@ import type { ComponentType } from 'react'
 
 const implementedModules: Record<string, ComponentType> = {
   orders: Orders, team: StaffAccountsPage, hotel: HotelManagementPage, qr: QrManagementPage,
+  customers: CustomersPage, corporate: CorporateAccountsPage, catalog: CatalogPage, tiers: TiersPage, pricing: PricingPage, 'billing-config': BillingConfigurationPage,
 }
 
 function App() {

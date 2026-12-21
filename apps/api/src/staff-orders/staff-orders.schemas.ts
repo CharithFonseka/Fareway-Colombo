@@ -20,3 +20,11 @@ export const notificationPreferenceSchema = z.strictObject({
     channel: z.enum(['EMAIL', 'WHATSAPP']).nullable(),
 });
 export type NotificationPreferenceInput = z.infer<typeof notificationPreferenceSchema>;
+
+export const updateCustomerSchema = z.strictObject({
+    name: z.string().trim().min(1).max(120),
+    mobile: z.string().trim().max(20).nullable(),
+    email: z.email().max(160).nullable(),
+    channel: z.enum(['EMAIL', 'WHATSAPP']).nullable(),
+});
+export type UpdateCustomerInput = z.infer<typeof updateCustomerSchema>;

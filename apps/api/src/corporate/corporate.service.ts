@@ -62,7 +62,7 @@ export class CorporateService {
   async accounts(actor: StaffPrincipal) {
     await this.requireAdmin(this.prisma, actor.id);
 
-    return this.prisma.corporate_account.findMany({
+    const accounts = await this.prisma.corporate_account.findMany({
       select: {
         id: true,
         customer_id: true,
@@ -74,10 +74,23 @@ export class CorporateService {
           select: {
             name: true,
             is_active: true,
+            mobile: true,
+            notification_channel: true,
+            laundry_order: { orderBy: { submitted_at: 'desc' }, take: 5, select: { id: true, order_ref: true, status: true } },
+            invoice: { where: { status: { not: 'CANCELLED' } }, orderBy: { issued_at: 'desc' }, select: { invoice_no: true, status: true, total_lkr: true, invoice_adjustment: { select: { signed_amount_lkr: true } }, payment: { where: { status: 'SETTLED' }, select: { amount_lkr: true } } } },
           },
         },
       },
       orderBy: { registered_email: 'asc' },
+    });
+    return accounts.map(account => {
+      const { invoice, ...customer } = account.customer;
+      const outstanding = invoice.reduce((sum, row) => {
+        const payable = row.invoice_adjustment.reduce((total, adjustment) => total.plus(adjustment.signed_amount_lkr), row.total_lkr);
+        const paid = row.payment.reduce((total, payment) => total.plus(payment.amount_lkr), new Prisma.Decimal(0));
+        return sum.plus(payable.minus(paid));
+      }, new Prisma.Decimal(0));
+      return { ...account, customer, outstandingLkr: outstanding.toFixed(2), recentInvoices: invoice.slice(0, 5).map(row => ({ invoice_no: row.invoice_no, status: row.status, total_lkr: row.total_lkr })) };
     });
   }
 
@@ -90,11 +103,14 @@ export class CorporateService {
         async (tx) => {
           await this.requireAdmin(tx, actor.id);
 
+          if (input.notificationChannel === 'WHATSAPP' && !input.mobile) throw new ConflictException('WhatsApp requires a valid mobile number');
           const customer = await tx.customer.create({
             data: {
               customer_type: 'CORPORATE',
               name: input.name,
               email: input.registeredEmail,
+              mobile: input.mobile,
+              notification_channel: input.notificationChannel,
             },
             select: { id: true },
           });

@@ -599,6 +599,38 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 })
                 .expect(401);
 
+            await prisma.staff_permission_grant.create({
+                data: { staff_user_id: admin.id, granted_by_staff_id: admin.id, permission_code: 'EDIT_PRICES' },
+            });
+            const customer = await prisma.customer.findFirstOrThrow({ where: { customer_type: 'WALK_IN' } });
+            await http.patch(`/staff/orders/customers/${customer.id}`).set('Authorization', adminAuth)
+                .send({ name: 'Updated walk-in', mobile: customer.mobile, email: 'walkin@example.test', channel: 'EMAIL' }).expect(200);
+            expect((await prisma.customer.findUniqueOrThrow({ where: { id: customer.id } })).notification_channel).toBe('EMAIL');
+            const companies = await http.get('/corporate/accounts').set('Authorization', adminAuth).expect(200);
+            expect(companies.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: account.id, outstandingLkr: '0.00' })]));
+            const newCompany = await http.post('/corporate/accounts').set('Authorization', adminAuth)
+                .send({ name: 'New contract', registeredEmail: 'new@example.test', billingCycle: 'MONTHLY', creditDays: 30, mobile: '+94771234568', notificationChannel: 'WHATSAPP' }).expect(201);
+            const additionalItem = await http.post('/catalog/items').set('Authorization', adminAuth).send({ name: 'New garment', handlingNote: 'Gentle' }).expect(201);
+            const additionalService = await http.post('/catalog/services').set('Authorization', adminAuth).send({ name: 'New service' }).expect(201);
+            const newTier = await http.post('/catalog/tiers').set('Authorization', adminAuth).send({ name: 'Test fast', turnaroundHours: 4, surchargePercent: '20' }).expect(201);
+            await http.patch(`/catalog/tiers/${newTier.body.id}`).set('Authorization', adminAuth).send({ surchargePercent: '25' }).expect(200);
+            const effectiveFrom = new Date(Date.now() + 86400000).toISOString();
+            const contract = await http.post(`/corporate/accounts/${newCompany.body.id}/price-rules`).set('Authorization', adminAuth).send({ itemTypeId: additionalItem.body.id, serviceTypeId: additionalService.body.id, unitPriceLkr: '300', effectiveFrom: past.toISOString() }).expect(201);
+            await http.post(`/catalog/price-rules/${contract.body.id}/replace`).set('Authorization', adminAuth).send({ unitPriceLkr: '350', effectiveFrom }).expect(201);
+            const previous = await prisma.price_rule.findUniqueOrThrow({ where: { id: contract.body.id } });
+            expect(previous.unit_price_lkr.toFixed(2)).toBe('300.00');
+            expect(previous.effective_until?.toISOString()).toBe(effectiveFrom);
+            const walkRule = await prisma.price_rule.findFirstOrThrow({ where: { customer_type: 'WALK_IN' } });
+            await http.post(`/catalog/price-rules/${walkRule.id}/replace`).set('Authorization', adminAuth).send({ unitPriceLkr: '275', effectiveFrom }).expect(201);
+            expect((await prisma.order_item.findFirstOrThrow({ where: { order_id: walkIn.body.orderId } })).unit_price_lkr.toFixed(2)).toBe('250.00');
+            await http.post('/catalog/tax-rates').set('Authorization', adminAuth).send({ percent: '12', effectiveFrom }).expect(201);
+            expect((await prisma.invoice.findUniqueOrThrow({ where: { id: collect.body.invoiceId } })).tax_percent.toFixed(2)).toBe('10.00');
+            await http.put('/staff/billing/approval-threshold').set('Authorization', adminAuth).send({ thresholdLkr: '12000' }).expect(200);
+            await http.get('/staff/billing/approval-threshold').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body.thresholdLkr).toBe('12000.00');
+            });
+            await http.post('/catalog/tax-rates').set('Authorization', cashierAuth).send({ percent: '12', effectiveFrom }).expect(403);
+
             const date = colomboBusinessDate(new Date());
             const day = date.toISOString().slice(0, 10);
             await prisma.day_end_close.create({

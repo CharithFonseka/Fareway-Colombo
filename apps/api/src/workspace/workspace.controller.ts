@@ -20,6 +20,8 @@ import {
     qrSchema,
     quoteSchema,
     orderSearchSchema,
+    customerSearchSchema,
+    type CustomerSearchInput,
     searchSchema,
     staffQuoteSchema,
     type SearchInput,
@@ -101,7 +103,7 @@ export class WorkspaceController {
     @Header('Cache-Control', 'no-store')
     customers(
         @CurrentUser() actor: StaffPrincipal,
-        @Query({ schema: searchSchema }) q: SearchInput,
+        @Query({ schema: customerSearchSchema }) q: CustomerSearchInput,
     ) {
         return this.workspace.customers(actor, q);
     }
