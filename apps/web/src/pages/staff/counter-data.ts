@@ -1,6 +1,7 @@
 import type { OrderRecord } from './operations-data'
 
 export interface CounterOrder extends OrderRecord {
+    guestBill?: {invoice_no:string;total_lkr:string;folio_posting_folio_posting_invoice_idToinvoice:{status:string;amount_lkr:string}|null}|null
     staff_user_laundry_order_processing_staff_idTostaff_user?: { display_name: string } | null
     staff_user_laundry_order_intake_staff_idTostaff_user?: { display_name: string } | null
     order_status_event?: { occurred_at: string; to_status?: string; from_status?: string | null }[]
@@ -59,6 +60,7 @@ export interface CounterQuote {
     turnaroundHours: number
 }
 export type CounterIdentity =
+    | { type: 'GUEST'; name: string; stayId: string }
     | { type: 'WALK_IN'; name: string; mobile: string; id?: string }
     | { type: 'CORPORATE'; name: string; email: string; id: string; accountId: string }
     | { type: 'INTERNAL' }

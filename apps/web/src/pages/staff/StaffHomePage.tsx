@@ -9,6 +9,9 @@ import {
 import { Card } from '../../components/Card'
 import { Dashboard } from './Operations'
 import { CounterQueuePage } from './CounterQueuePage'
+import { lazy, Suspense } from 'react'
+
+const ProcessingQueue=lazy(()=>import('./ProcessingPage').then(module=>({default:module.ProcessingQueue})))
 
 export function StaffHomePage() {
     const { state } = useAuth()
@@ -20,6 +23,8 @@ export function StaffHomePage() {
     const { user } = state
     if (user.role === 'ADMIN') return <Dashboard />
     if (user.role === 'CASHIER') return <CounterQueuePage />
+    if (user.role === 'ROOM_BOY') return <CounterQueuePage roomBoy />
+    if (user.role === 'LAUNDRY_STAFF') return <Suspense fallback={<p role="status">Loading assigned work…</p>}><ProcessingQueue /></Suspense>
 
     const modules = staffModules.filter((module) =>
         canAccessModule(user, module),

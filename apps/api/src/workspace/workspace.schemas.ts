@@ -37,7 +37,7 @@ export const invoiceSearchSchema = searchSchema.extend({
 }).refine(input => !input.from || !input.to || input.from <= input.to, 'Invalid date range');
 export type InvoiceSearchInput = z.infer<typeof invoiceSearchSchema>;
 export const orderSearchSchema = searchSchema.extend({
-    status: z.enum(['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY',
+    status: z.enum(['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY', 'WORKING',
         'DELIVERED', 'COLLECTED', 'CANCELLED', 'COMPLETED']).optional(),
     category: z.enum(['GUEST', 'WALK_IN', 'CORPORATE', 'INTERNAL']).optional(),
     staffId: z.uuid().optional(),
@@ -48,6 +48,7 @@ export const orderSearchSchema = searchSchema.extend({
     to: z.iso.date().optional(),
     readyFrom: z.iso.date().optional(),
     active: z.literal('true').optional(),
+    sort: z.enum(['due','submitted']).optional(),
     attention: z.enum(['overdue', 'unassigned', 'approval', 'duplicates', 'issues', 'all']).optional(),
 }).refine(input=>!input.from||!input.to||input.from<=input.to,'Invalid date range');
 export type OrderSearchInput = z.infer<typeof orderSearchSchema>;

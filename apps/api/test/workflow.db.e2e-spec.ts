@@ -359,6 +359,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                     .set('Authorization', laundryAuth)
                     .expect(200);
                 expect(workerDetail.body).not.toHaveProperty('adminDetails');
+                expect(workerDetail.body.processingDetails).toEqual(expect.arrayContaining([expect.objectContaining({id:line.id})]));
+                await http.get('/staff/workspace/orders?status=WORKING&sort=due').set('Authorization',laundryAuth).expect(200).expect(response=>expect(response.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({id:orderId})])));
                 const filtered = await http
                     .get(`/staff/workspace/orders?staffId=${laundry.id}&tierId=${tier.id}&status=RECEIVED`)
                     .set('Authorization', adminAuth)
@@ -458,6 +460,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 .set('Authorization', roomAuth)
                 .send({...guestHandoff,expectedTotalLkr:guestBill.body.totalLkr,expectedTaxRateId:guestBill.body.taxRateId})
                 .expect(201);
+            await http.get(`/staff/workspace/orders/${guestOrder.body.orderId}`).set('Authorization',roomAuth).expect(200).expect(response=>expect(response.body.guestBill).toMatchObject({total_lkr:'550',folio_posting_folio_posting_invoice_idToinvoice:{status:'PENDING'}}));
             await http
                 .patch(`/hotel/stays/${stay.id}/check-out`)
                 .set('Authorization', adminAuth)

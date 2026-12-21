@@ -28,6 +28,7 @@ export const staffModules: StaffModule[] = [
     { path: 'notification-delivery', title: 'Delivery monitor', roles: ['ADMIN'] },
     { path: 'intake', title: 'Orders', roles: ['CASHIER', 'ROOM_BOY'] },
     { path: 'new-order', title: 'New order', roles: ['CASHIER'] },
+    { path: 'new-guest-request', title: 'New guest request', roles: ['ROOM_BOY'] },
     { path: 'internal', title: 'Internal laundry', roles: ['CASHIER'] },
     { path: 'handoff', title: 'Delivery & collection', roles: ['CASHIER', 'ROOM_BOY'] },
     { path: 'processing', title: 'Assigned work', roles: ['ADMIN', 'LAUNDRY_STAFF'] },
@@ -73,6 +74,7 @@ export const roleNavigation: Record<StaffRole, NavigationGroup[]> = {
     ],
     ROOM_BOY: [
         { label: 'Requests', icon: '▤', paths: ['', 'intake'] },
+        { label: 'New request', icon: '⊞', paths: ['new-guest-request'] },
         { label: 'Delivery', icon: '▣', paths: ['handoff'] },
         { label: 'Notifications', icon: '◇', paths: ['notifications'] },
     ],

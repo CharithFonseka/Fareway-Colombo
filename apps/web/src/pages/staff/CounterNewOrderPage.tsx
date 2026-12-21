@@ -271,6 +271,117 @@ export function InternalLaundryPage() {
     return <OrderEditor identity={{ type: 'INTERNAL' }} />
 }
 
+type AssignedStay = {
+    id: string
+    room: { room_no: string }
+    checked_in_at: string
+    laundry_order_laundry_order_guest_stay_id_customer_idToguest_stay: {
+        id: string
+        order_ref: string
+        status: string
+    }[]
+}
+export function RoomBoyNewOrderPage() {
+    const stays = useOperationsQuery<AssignedStay[]>('/staff/workspace/assigned-stays')
+    const [identity, setIdentity] = useState<CounterIdentity>()
+    const [search, setSearch] = useState('')
+    if (identity)
+        return (
+            <OrderEditor
+                identity={identity}
+                onBack={() => {
+                    setIdentity(undefined)
+                    stays.reload()
+                }}
+            />
+        )
+    return (
+        <section className="operations admin-page">
+            <header className="operation-heading">
+                <div>
+                    <h1>New guest request</h1>
+                    <p>Create for an assigned active guest stay</p>
+                </div>
+                <Button variant="secondary" onClick={stays.reload}>
+                    Refresh
+                </Button>
+            </header>
+            <Card title="Room / active stay">
+                <label className="report-field">
+                    Find room
+                    <input
+                        className="form-control"
+                        value={search}
+                        onChange={(event) => setSearch(event.target.value)}
+                        placeholder="Room number"
+                    />
+                </label>
+                <QueryView query={stays}>
+                    {(data) => {
+                        const rows = data.filter((stay) =>
+                            stay.room.room_no.toLowerCase().includes(search.toLowerCase()),
+                        )
+                        return (
+                            <>
+                                {rows.length === 0 && <p>No matching assigned active stays.</p>}
+                                {rows.map((stay) => (
+                                    <div key={stay.id} className="record-details">
+                                        <div>
+                                            <strong>Room {stay.room.room_no}</strong>
+                                            <Badge variant="success">Active</Badge>
+                                        </div>
+                                        <p>Checked in {formatDateTime(stay.checked_in_at)}</p>
+                                        {stay
+                                            .laundry_order_laundry_order_guest_stay_id_customer_idToguest_stay
+                                            .length ? (
+                                            <>
+                                                {stay.laundry_order_laundry_order_guest_stay_id_customer_idToguest_stay.map(
+                                                    (order) => (
+                                                        <p key={order.id}>
+                                                            <Link to={'/staff/intake/' + order.id}>
+                                                                {order.order_ref} · {order.status}
+                                                            </Link>
+                                                        </p>
+                                                    ),
+                                                )}
+                                                <p>Review the existing request before creating another.</p>
+                                                <Button
+                                                    variant="secondary"
+                                                    onClick={() =>
+                                                        setIdentity({
+                                                            type: 'GUEST',
+                                                            name: 'Room ' + stay.room.room_no,
+                                                            stayId: stay.id,
+                                                        })
+                                                    }
+                                                >
+                                                    Review new request
+                                                </Button>
+                                            </>
+                                        ) : (
+                                            <Button
+                                                onClick={() =>
+                                                    setIdentity({
+                                                        type: 'GUEST',
+                                                        name: 'Room ' + stay.room.room_no,
+                                                        stayId: stay.id,
+                                                    })
+                                                }
+                                            >
+                                                Select room
+                                            </Button>
+                                        )}
+                                    </div>
+                                ))}
+                            </>
+                        )
+                    }}
+                </QueryView>
+            </Card>
+        </section>
+    )
+}
+
 function OrderEditor({ identity, onBack }: { identity: CounterIdentity; onBack?: () => void }) {
     const items = useOperationsQuery<CounterItem[]>('/catalog/items'),
         services = useOperationsQuery<CounterItem[]>('/catalog/services'),
@@ -379,14 +490,18 @@ function OrderForm({
                     ? { name: identity.name, mobile: identity.mobile }
                     : identity.type === 'CORPORATE'
                       ? { registeredEmail: identity.email }
-                      : {}),
+                      : identity.type === 'GUEST'
+                        ? { guestStayId: identity.stayId }
+                        : {}),
             }
             const path =
                 identity.type === 'WALK_IN'
                     ? '/staff/orders/walk-in'
                     : identity.type === 'CORPORATE'
                       ? '/staff/corporate/orders'
-                      : '/staff/internal/orders'
+                      : identity.type === 'GUEST'
+                        ? '/staff/orders/guest'
+                        : '/staff/internal/orders'
             const result = await request<{ orderId: string; orderRef: string; trackingToken?: string }>(
                 path,
                 { method: 'POST', body: JSON.stringify(payload) },
@@ -406,7 +521,9 @@ function OrderForm({
                             ? 'Internal laundry'
                             : identity.type === 'WALK_IN'
                               ? 'New walk-in order'
-                              : 'New corporate order'}
+                              : identity.type === 'GUEST'
+                                ? 'New guest request'
+                                : 'New corporate order'}
                     </h1>
                     <p>
                         {internal
@@ -414,7 +531,9 @@ function OrderForm({
                             : identity.name +
                               (identity.type === 'WALK_IN'
                                   ? ' · ' + maskMobile(identity.mobile)
-                                  : ' · ' + identity.email)}
+                                  : identity.type === 'CORPORATE'
+                                    ? ' · ' + identity.email
+                                    : ' · Active guest stay')}
                     </p>
                 </div>
                 <div className="action-group">

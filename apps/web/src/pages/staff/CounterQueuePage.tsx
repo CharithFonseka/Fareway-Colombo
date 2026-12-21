@@ -41,9 +41,9 @@ const pageSize = 15
 export function CounterIntakePage() {
     const { state } = useAuth()
     const { id } = useParams()
-    if (state.status !== 'signed-in' || state.user.role !== 'CASHIER')
+    if (state.status !== 'signed-in' || !['CASHIER','ROOM_BOY'].includes(state.user.role))
         return <StaffModulePage title="Orders" />
-    return id ? <CounterOrderDetail key={id} id={id} /> : <CounterQueuePage />
+    return id ? <CounterOrderDetail key={id} id={id} /> : <CounterQueuePage roomBoy={state.user.role==='ROOM_BOY'}/>
 }
 export function CounterHandoffPage() {
     const { state } = useAuth()
@@ -57,7 +57,7 @@ export function CounterQueuePage({ ready = false, roomBoy = false }: { ready?: b
     const [params, setParams] = useSearchParams()
     const [search, setSearch] = useState(params.get('search') ?? '')
     const [category, setCategory] = useState(roomBoy?'GUEST':params.get('category') ?? '')
-    const [status, setStatus] = useState(params.get('status') ?? 'active')
+    const [status, setStatus] = useState(params.get('status') ?? (roomBoy?'REQUESTED':'active'))
     const [source, setSource] = useState(params.get('source') ?? '')
     const [tier, setTier] = useState(''),
         [from, setFrom] = useState(''),
@@ -106,9 +106,9 @@ export function CounterQueuePage({ ready = false, roomBoy = false }: { ready?: b
         <section className="operations admin-page">
             <header className="operation-heading">
                 <div>
-                    <h1>{roomBoy?'Ready for guest delivery':ready ? 'Ready for collection' : 'Orders'}</h1>
+                    <h1>{roomBoy?(ready?'Ready for guest delivery':'My requests'):ready ? 'Ready for collection' : 'Orders'}</h1>
                     <p>
-                        {roomBoy?'Confirm physical delivery to the assigned guest':ready
+                        {roomBoy?(ready?'Confirm physical delivery to the assigned guest':'Manage assigned guest pickups, processing and deliveries'):ready
                             ? 'Confirm handoff before charging or closing'
                             : activeCount === null
                               ? 'Counter order queue'
@@ -121,8 +121,8 @@ export function CounterQueuePage({ ready = false, roomBoy = false }: { ready?: b
                             <Button variant="secondary" onClick={findQr}>
                                 Find QR order
                             </Button>
-                            <Link to="/staff/new-order" className="button button--primary">
-                                New order
+                            <Link to={roomBoy?'/staff/new-guest-request':'/staff/new-order'} className="button button--primary">
+                                {roomBoy?'New guest request':'New order'}
                             </Link>
                         </>
                     )}
@@ -140,7 +140,7 @@ export function CounterQueuePage({ ready = false, roomBoy = false }: { ready?: b
             <QueryView query={summary}>
                 {(stats) => (
                     <div className={'metrics-grid ' + (ready ? 'three-metrics' : '')}>
-                        {roomBoy?<div className="metric-card"><span>Assigned guest deliveries</span><strong>{stats.guestInternal}</strong><small>Ready for handoff</small></div>:ready
+                        {roomBoy?<><Link className="metric-card monitor-metric" to="/staff/intake?status=REQUESTED" onClick={()=>{setStatus('REQUESTED');setOffset(0)}}><span>Awaiting pickup</span><strong>{stats.statuses.REQUESTED??0}</strong></Link><Link className="metric-card monitor-metric" to="/staff/handoff"><span>Ready to deliver</span><strong>{stats.guestInternal}</strong></Link></>:ready
                             ? [
                                   {
                                       label: 'Walk-in orders',

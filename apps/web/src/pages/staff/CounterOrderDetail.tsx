@@ -13,10 +13,12 @@ import {
     customerLabel,
     displayLabel,
     formatDateTime,
+    formatLkr,
     useOperationsQuery,
 } from './operations-data'
 import type { CounterOrder } from './counter-data'
 import { CounterBillingPage, CounterReceipt } from './CounterBillingPage'
+import { Progress, EvidenceButton } from './OrderWorkflowShared'
 
 type IssueType = 'MISSING' | 'DAMAGED' | 'STAINED' | 'OTHER'
 type IssueDraft = {
@@ -94,6 +96,7 @@ export function CounterOrderDetail({ id, handoff = false }: { id: string; handof
                         ) : (
                             <>
                                 <OrderInformation order={order} />
+                                {roomBoy&&order.status==='DELIVERED'&&order.guestBill&&<Card title="Delivery confirmed"><Badge variant="success">Delivered</Badge><dl className="record-details"><div><dt>Invoice</dt><dd>{order.guestBill.invoice_no}</dd></div><div><dt>Delivered at</dt><dd>{formatDateTime(order.completed_at)}</dd></div><div><dt>Guest folio charge</dt><dd>{formatLkr(order.guestBill.folio_posting_folio_posting_invoice_idToinvoice?.amount_lkr??order.guestBill.total_lkr)}</dd></div><div><dt>Hotel posting</dt><dd>{displayLabel(order.guestBill.folio_posting_folio_posting_invoice_idToinvoice?.status??'')}</dd></div></dl><Link className="button button--primary" to="/staff/handoff">Return to delivery queue</Link></Card>}
                                 {!roomBoy&&!order.is_internal&&['DELIVERED','COLLECTED'].includes(order.status)&&<CounterReceipt order={order}/>}
                                 {order.status === 'READY' && (
                                     <Handoff
@@ -111,39 +114,6 @@ export function CounterOrderDetail({ id, handoff = false }: { id: string; handof
                 )}
             </QueryView>
         </section>
-    )
-}
-
-function Progress({ status }: { status: string }) {
-    const steps = [
-        ['REQUESTED', 'Requested'],
-        ['RECEIVED', 'Verified'],
-        ['PROCESSING', 'Processing'],
-        ['READY', 'Ready'],
-        ['COMPLETED', 'Completed'],
-    ]
-    const current = steps.findIndex(
-        ([key]) => key === (['COLLECTED', 'DELIVERED'].includes(status) ? 'COMPLETED' : status),
-    )
-    return (
-        <Card title="Order progress">
-            {status === 'CANCELLED' ? (
-                <p className="inline-notice">Order cancelled.</p>
-            ) : (
-                <ol className="order-progress" aria-label="Order progress">
-                    {steps.map(([key, label], index) => (
-                        <li
-                            className={'progress-step ' + (index <= current ? 'reached' : '')}
-                            key={key}
-                            aria-current={index === current ? 'step' : undefined}
-                        >
-                            <span aria-hidden="true">{index + 1}</span>
-                            <strong>{label}</strong>
-                        </li>
-                    ))}
-                </ol>
-            )}
-        </Card>
     )
 }
 
@@ -636,37 +606,6 @@ function OrderInformation({ order }: { order: CounterOrder }) {
                 </dl>
             </Card>
         </div>
-    )
-}
-
-function EvidenceButton({ issueId }: { issueId: string }) {
-    const { request } = useAuth()
-    const [error, setError] = useState(''),
-        [busy, setBusy] = useState(false)
-    async function view() {
-        setBusy(true)
-        setError('')
-        try {
-            const blob = await request<Blob>('/staff/photos/issues/' + issueId, { responseType: 'blob' })
-            const url = URL.createObjectURL(blob)
-            const a = document.createElement('a')
-            a.href = url
-            a.download = 'laundry-evidence'
-            a.click()
-            setTimeout(() => URL.revokeObjectURL(url), 1000)
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Evidence unavailable.')
-        } finally {
-            setBusy(false)
-        }
-    }
-    return (
-        <>
-            <Button variant="secondary" disabled={busy} onClick={() => void view()}>
-                Download evidence
-            </Button>
-            {error && <p role="alert">{error}</p>}
-        </>
     )
 }
 

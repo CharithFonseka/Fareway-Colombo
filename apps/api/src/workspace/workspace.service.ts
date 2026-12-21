@@ -448,7 +448,7 @@ export class WorkspaceService {
         if (q.status) {
             filters.push(q.status === 'COMPLETED'
                 ? { status: { in: ['DELIVERED', 'COLLECTED'] } }
-                : { status: q.status });
+                : q.status==='WORKING'?{status:{in:['RECEIVED','PROCESSING']}}:{ status: q.status });
         }
         if (q.category) {
             filters.push(q.category === 'INTERNAL'
@@ -493,7 +493,7 @@ export class WorkspaceService {
             this.prisma.laundry_order.findMany({
                 where,
                 select: orderSelect,
-                orderBy: [{ submitted_at: 'asc' }, { id: 'asc' }],
+                orderBy: q.sort==='due'?[{due_at:{sort:'asc',nulls:'last'}},{received_at:'asc'},{id:'asc'}]:[{ submitted_at: 'asc' }, { id: 'asc' }],
                 skip: q.offset,
                 take: q.limit,
             }),
@@ -598,16 +598,20 @@ export class WorkspaceService {
         }
         if (actor.role === 'CASHIER' || actor.role === 'ROOM_BOY') {
             const itemHistory=await this.prisma.order_item.findMany({where:{order_id:id},select:{id:true,item_count_change:{select:{old_qty:true,new_qty:true,reason:true,changed_at:true},orderBy:{changed_at:'asc'}},item_issue:{select:{id:true,photo_object_key:true}}}});
-            return {...order,intakeDetails:itemHistory.map(item=>({id:item.id,countChanges:item.item_count_change,issues:item.item_issue.map(issue=>({id:issue.id,hasPhoto:!!issue.photo_object_key}))}))};
+            const guestBill=actor.role==='ROOM_BOY'&&order.status==='DELIVERED'?await this.prisma.invoice.findFirst({where:{invoice_type:'GUEST',invoice_line:{some:{order_id:id}}},select:{invoice_no:true,total_lkr:true,folio_posting_folio_posting_invoice_idToinvoice:{select:{status:true,amount_lkr:true}}}}):null;
+            return {...order,intakeDetails:itemHistory.map(item=>({id:item.id,countChanges:item.item_count_change,issues:item.item_issue.map(issue=>({id:issue.id,hasPhoto:!!issue.photo_object_key}))})),guestBill};
         }
-        return actor.role === 'LAUNDRY_STAFF'
-            ? {
+        if(actor.role==='LAUNDRY_STAFF') {
+            const itemHistory=await this.prisma.order_item.findMany({where:{order_id:id},select:{id:true,item_issue:{select:{id:true,photo_object_key:true,staff_user_item_issue_reported_by_staff_idTostaff_user:{select:{display_name:true}},staff_user_item_issue_resolved_by_staff_idTostaff_user:{select:{display_name:true}}}}}});
+            return {
                   ...order,
                   customer: order.customer
                       ? { customer_type: order.customer.customer_type }
                       : null,
-              }
-            : order;
+                  processingDetails:itemHistory.map(item=>({id:item.id,issues:item.item_issue.map(issue=>({id:issue.id,hasPhoto:!!issue.photo_object_key,reportedBy:issue.staff_user_item_issue_reported_by_staff_idTostaff_user.display_name,resolvedBy:issue.staff_user_item_issue_resolved_by_staff_idTostaff_user?.display_name??null}))})),
+            };
+        }
+        return order;
     }
 
     async assignedStays(actor: StaffPrincipal) {
@@ -623,6 +627,7 @@ export class WorkspaceService {
                 id: true,
                 room: { select: { room_no: true } },
                 checked_in_at: true,
+                laundry_order_laundry_order_guest_stay_id_customer_idToguest_stay:{where:{status:{in:openStatuses},intake_staff_id:actor.id},select:{id:true,order_ref:true,status:true},orderBy:{submitted_at:'asc'}},
             },
             orderBy: { checked_in_at: 'asc' },
         });

@@ -46,6 +46,9 @@ import {lazy,Suspense,type ComponentType} from 'react'
 const CounterNewOrderPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.CounterNewOrderPage})))
 const InternalLaundryPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.InternalLaundryPage})))
 const GuestFolioPage=lazy(()=>import('./pages/staff/GuestFolioPage').then(module=>({default:module.GuestFolioPage})))
+const ProcessingPage=lazy(()=>import('./pages/staff/ProcessingPage').then(module=>({default:module.ProcessingPage})))
+const ReadyStagingPage=lazy(()=>import('./pages/staff/ProcessingPage').then(module=>({default:module.ReadyStagingPage})))
+const RoomBoyNewOrderPage=lazy(()=>import('./pages/staff/CounterNewOrderPage').then(module=>({default:module.RoomBoyNewOrderPage})))
 
 const implementedModules: Record<string, ComponentType> = {
   orders: Orders, team: StaffAccountsPage, hotel: HotelManagementPage, qr: QrManagementPage,
@@ -54,6 +57,7 @@ const implementedModules: Record<string, ComponentType> = {
   billing: FinancialRecordsPage, folios: GuestFolioPage, 'day-end': DayEndPage,
   reports: ReportsPage, 'notification-delivery': NotificationMonitorPage, audit: AuditHistoryPage, notifications: StaffNotificationsPage,
   intake: CounterIntakePage, 'new-order': CounterNewOrderPage, internal: InternalLaundryPage, handoff: CounterHandoffPage,
+  processing: ProcessingPage, 'ready-staging': ReadyStagingPage, 'new-guest-request': RoomBoyNewOrderPage,
 }
 
 function App() {
@@ -143,7 +147,7 @@ function App() {
                 return (
                   <Route
                     key={module.path}
-                    path={['orders','intake','handoff'].includes(module.path) ? module.path+'/:id?' : module.path}
+                    path={['orders','intake','handoff','processing'].includes(module.path) ? module.path+'/:id?' : module.path}
                     element={<RequireModule module={module}>
                       <Suspense fallback={<p role="status">Loading workspace…</p>}>
                         {Page ? <Page /> : <StaffModulePage title={module.title} />}
