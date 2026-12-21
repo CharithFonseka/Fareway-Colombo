@@ -21,7 +21,7 @@ export const staffModules: StaffModule[] = [
     { path: 'billing-config', title: 'Billing configuration', roles: ['ADMIN'] },
     { path: 'corporate-billing', title: 'Corporate billing', roles: ['ADMIN'] },
     { path: 'billing', title: 'Financial records', roles: ['ADMIN', 'CASHIER'] },
-    { path: 'day-end', title: 'Day-end close', roles: ['ADMIN'], permission: 'CLOSE_DAY' },
+    { path: 'day-end', title: 'Day-end close', roles: ['ADMIN'] },
     { path: 'reports', title: 'Reports', roles: ['ADMIN'] },
     { path: 'audit', title: 'Audit', roles: ['ADMIN'] },
     { path: 'notification-delivery', title: 'Delivery monitor', roles: ['ADMIN'] },

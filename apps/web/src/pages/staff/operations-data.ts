@@ -66,6 +66,7 @@ export interface ApprovalPreview {
     taxLkr: string
     subtotalLkr: string
     thresholdLkr: string
+    taxRateId: string
 }
 
 export const statuses = ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY', 'DELIVERED', 'COLLECTED', 'CANCELLED'] as const

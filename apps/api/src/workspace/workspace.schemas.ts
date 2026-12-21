@@ -12,13 +12,20 @@ export const customerSearchSchema = searchSchema.extend({
     category: z.enum(['WALK_IN', 'CORPORATE']).optional(),
 });
 export type CustomerSearchInput = z.infer<typeof customerSearchSchema>;
+export const invoiceSearchSchema = searchSchema.extend({
+    invoiceType: z.enum(['GUEST','WALK_IN','CORPORATE']).optional(),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+    adjustmentsOnly: z.literal('true').optional(),
+}).refine(input => !input.from || !input.to || input.from <= input.to, 'Invalid date range');
+export type InvoiceSearchInput = z.infer<typeof invoiceSearchSchema>;
 export const orderSearchSchema = searchSchema.extend({
     status: z.enum(['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY',
         'DELIVERED', 'COLLECTED', 'CANCELLED', 'COMPLETED']).optional(),
     category: z.enum(['GUEST', 'WALK_IN', 'CORPORATE', 'INTERNAL']).optional(),
     staffId: z.uuid().optional(),
     tierId: z.uuid().optional(),
-    attention: z.enum(['overdue', 'unassigned', 'approval', 'all']).optional(),
+    attention: z.enum(['overdue', 'unassigned', 'approval', 'duplicates', 'issues', 'all']).optional(),
 });
 export type OrderSearchInput = z.infer<typeof orderSearchSchema>;
 

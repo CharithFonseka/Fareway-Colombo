@@ -98,3 +98,26 @@
 .tier-number { display: block; font-size: 38px; color: var(--color-primary); }
 .config-date { font-size: 22px !important; }
 .admin-split dd { overflow-wrap: anywhere; }
+.financial-detail { display: grid; gap: 16px; min-width: 0; }
+.financial-detail > .financial-print { order: 2; }
+.financial-detail > .card { order: 1; }
+.corporate-billing-panel { display: contents; }
+.corporate-billing-panel > .card:first-child { grid-column: 1; grid-row: 2; }
+.corporate-billing-panel > .card:nth-child(2) { grid-column: 2; grid-row: 1 / span 2; }
+.admin-page .day-end-reconciliation { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.metric-card.reconciled-metric { background: var(--color-success-background); }
+.metric-card.reconciled-metric strong { color: var(--color-success); }
+.admin-page td small { display: block; color: var(--color-muted); margin-top: 4px; }
+.admin-page .config-fields:not(fieldset) { display: grid; gap: 16px; }
+@media print {
+    body:has(.financial-print) * { visibility: hidden; }
+    body:has(.financial-print) .financial-print,
+    body:has(.financial-print) .financial-print * { visibility: visible; }
+    body:has(.financial-print) .financial-print { position: absolute; inset: 0 auto auto 0; width: 100%; }
+    body:has(.financial-print) .financial-print .button { display: none; }
+}
+@media (max-width: 1150px) {
+    .admin-page .day-end-reconciliation { grid-template-columns: minmax(0,1fr); }
+    .corporate-billing-panel > .card:first-child,
+    .corporate-billing-panel > .card:nth-child(2) { grid-column: 1; grid-row: auto; }
+}

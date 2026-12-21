@@ -19,6 +19,7 @@ import {
     type SearchInput,
     type OrderSearchInput,
     type CustomerSearchInput,
+    type InvoiceSearchInput,
 } from './workspace.schemas.js';
 
 const openStatuses = ['REQUESTED', 'RECEIVED', 'PROCESSING', 'READY'];
@@ -445,11 +446,21 @@ export class WorkspaceService {
         ] });
         if (q.tierId) filters.push({ service_tier_id: q.tierId });
         if (q.attention) {
-            if (q.attention === 'all' || q.attention === 'approval') this.require(actor, ['ADMIN']);
+            if (['all', 'approval', 'duplicates', 'issues'].includes(q.attention)) this.require(actor, ['ADMIN']);
             const now = new Date();
             const overdue = overdueOrder(now);
             if (q.attention === 'overdue') filters.push(overdue);
             else if (q.attention === 'unassigned') filters.push(unassignedOrder);
+            else if (q.attention === 'duplicates') filters.push({
+                is_internal: false,
+                status: { in: openStatuses },
+                duplicate_override_by_staff_id: null,
+                guest_stay_laundry_order_guest_stay_idToguest_stay: { is: { checked_out_at: null } },
+            });
+            else if (q.attention === 'issues') filters.push({
+                status: { in: openStatuses },
+                order_item: { some: { item_issue: { some: { resolved_at: null } } } },
+            });
             else {
                 approvalWhere = await this.approvalReviewWhere(now);
                 filters.push(q.attention === 'approval' ? approvalWhere : { OR: [overdue, unassignedOrder, approvalWhere] });
@@ -635,11 +646,17 @@ export class WorkspaceService {
         });
     }
 
-    async invoices(actor: StaffPrincipal, q: SearchInput) {
+    async invoices(actor: StaffPrincipal, q: InvoiceSearchInput) {
         this.require(actor, ['ADMIN', 'CASHIER']);
         const invoices = await this.prisma.invoice.findMany({
             where: {
                 ...(q.status ? { status: q.status } : {}),
+                ...(q.invoiceType ? { invoice_type: q.invoiceType } : {}),
+                ...(q.adjustmentsOnly ? { invoice_adjustment: { some: {} } } : {}),
+                ...(q.from || q.to ? { issued_at: {
+                    ...(q.from ? { gte: new Date(q.from+'T00:00:00+05:30') } : {}),
+                    ...(q.to ? { lt: new Date(Date.parse(q.to+'T00:00:00+05:30')+86_400_000) } : {}),
+                } } : {}),
                 ...(q.search
                     ? {
                           OR: [
@@ -754,26 +771,30 @@ export class WorkspaceService {
 
     async approvals(actor: StaffPrincipal, q: SearchInput) {
         this.require(actor, ['ADMIN']);
-        const [threshold, requests] = await Promise.all([
+        const where: Prisma.laundry_orderWhereInput = { AND: [
+            q.status === 'PENDING' ? await this.approvalReviewWhere(new Date()) : {
+                status: { in: [...openStatuses, 'COLLECTED'] },
+                invoice_line: { none: {} },
+                notification: { some: { event_name: 'HIGH_VALUE_ORDER_APPROVAL_REQUESTED' } },
+            },
+            ...(q.search ? [{ OR: [
+                { order_ref: { contains: q.search, mode: 'insensitive' as const } },
+                { customer: { name: { contains: q.search, mode: 'insensitive' as const } } },
+            ] }] : []),
+        ] };
+        const [threshold, requests, total] = await Promise.all([
             this.prisma.system_setting.findUnique({
                 where: { setting_key: APPROVAL_THRESHOLD_KEY },
                 select: { setting_value: true },
             }),
             this.prisma.laundry_order.findMany({
-                where: {
-                    status: { in: [...openStatuses, 'COLLECTED'] },
-                    invoice_line: { none: {} },
-                    notification: {
-                        some: {
-                            event_name: 'HIGH_VALUE_ORDER_APPROVAL_REQUESTED',
-                        },
-                    },
-                },
+                where,
                 select: orderSelect,
-                orderBy: { submitted_at: 'asc' },
+                orderBy: [{ submitted_at: 'asc' }, { id: 'asc' }],
                 skip: q.offset,
                 take: q.limit,
             }),
+            this.prisma.laundry_order.count({ where }),
         ]);
         const events = await this.prisma.audit_event.findMany({
             where: {
@@ -797,6 +818,7 @@ export class WorkspaceService {
         });
         return {
             thresholdLkr: threshold?.setting_value ?? null,
+            total,
             requests: requests.map((order) => ({
                 ...order,
                 approvalEvents: events.filter(

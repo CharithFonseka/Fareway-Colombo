@@ -18,7 +18,7 @@ import type {
 export class DayEndService {
     constructor(private readonly prisma: PrismaService) { }
 
-    private async requirePermission(
+    private async requireAdmin(
         tx: Prisma.TransactionClient,
         actorId: string,
     ) {
@@ -33,6 +33,10 @@ export class DayEndService {
         if (!staff?.is_active || staff.role !== 'ADMIN') {
             throw new ForbiddenException('Active Admin required');
         }
+    }
+
+    private async requirePermission(tx: Prisma.TransactionClient, actorId: string) {
+        await this.requireAdmin(tx, actorId);
 
         const permission =
             await tx.staff_permission_grant.findFirst({
@@ -169,7 +173,7 @@ export class DayEndService {
     }
 
     async getDay(actor: StaffPrincipal, id: string) {
-        await this.requirePermission(this.prisma, actor.id);
+        await this.requireAdmin(this.prisma, actor.id);
 
         const day = await this.prisma.day_end_close.findUnique({
             where: { id },
@@ -194,6 +198,7 @@ export class DayEndService {
                 business_date: day.business_date,
             },
             _sum: { amount_lkr: true },
+            _count: { _all: true },
         });
 
         return {
@@ -201,6 +206,18 @@ export class DayEndService {
             expected_cash_lkr: expected.toFixed(2),
             payments,
         };
+    }
+
+    async listDays(actor: StaffPrincipal, offset: number, limit: number) {
+        await this.requireAdmin(this.prisma, actor.id);
+        const [rows,total] = await Promise.all([
+            this.prisma.day_end_close.findMany({
+                orderBy: { business_date: 'desc' }, skip: offset, take: limit,
+                select: { id: true, business_date: true, status: true },
+            }),
+            this.prisma.day_end_close.count(),
+        ]);
+        return { rows, total };
     }
 
     async completeTask(

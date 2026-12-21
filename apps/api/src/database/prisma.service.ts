@@ -12,7 +12,10 @@ export class PrismaService
             throw new Error('DATABASE_URL is required');
         }
 
-        super({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
+        // The adapter normalizes timestamp offsets to UTC, so every pooled
+        // connection must return UTC timestamps. Business dates are handled
+        // separately in the Colombo timezone.
+        super({ adapter: new PrismaPg({ connectionString: databaseUrl, options: '-c TimeZone=UTC' }) });
     }
 
     async onModuleInit(): Promise<void> {

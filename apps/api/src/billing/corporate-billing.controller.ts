@@ -1,10 +1,4 @@
-import {
-    Body,
-    Controller,
-    Param,
-    ParseUUIDPipe,
-    Post,
-} from '@nestjs/common';
+import { Body, Controller, Param, ParseUUIDPipe, Post } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
 import { StaffPolicy } from '../auth/staff.policy.js';
@@ -21,9 +15,7 @@ import {
 
 @Controller('staff/corporate/orders')
 export class CorporateHandoffController {
-    constructor(
-        private readonly billing: CorporateBillingService,
-    ) { }
+    constructor(private readonly billing: CorporateBillingService) {}
 
     @Post(':id/collect')
     @Can(StaffPolicy, 'staff')
@@ -39,9 +31,18 @@ export class CorporateHandoffController {
 
 @Controller('corporate/accounts')
 export class CorporateInvoiceController {
-    constructor(
-        private readonly billing: CorporateBillingService,
-    ) { }
+    constructor(private readonly billing: CorporateBillingService) {}
+
+    @Post(':id/invoices/preview')
+    @Can(StaffPolicy, 'admin')
+    previewInvoice(
+        @CurrentUser() actor: StaffPrincipal,
+        @Param('id', ParseUUIDPipe) id: string,
+        @Body({ schema: issueCorporateInvoiceSchema })
+        input: IssueCorporateInvoiceInput,
+    ) {
+        return this.billing.previewInvoice(actor, id, input);
+    }
 
     @Post(':id/invoices')
     @Can(StaffPolicy, 'admin')

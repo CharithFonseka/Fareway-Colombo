@@ -40,7 +40,7 @@ export const activeOptions = [{value:'',label:'All status'},{value:'true',label:
 export const preferences = [{value:'',label:'System default'},{value:'EMAIL',label:'Email'},{value:'WHATSAPP',label:'WhatsApp'}]
 export function SaveDialog({ title, description, path, method, payload, onClose, onSaved, children, review }: {
     title: string; description?: string; path: string; method: 'POST' | 'PATCH' | 'PUT';
-    payload: (fields: FormData) => object; onClose: () => void; onSaved: () => void; children: ReactNode; review?: (data: object) => string
+    payload: (fields: FormData) => object; onClose: () => void; onSaved: (result: unknown) => void; children: ReactNode; review?: (data: object) => string
 }) {
     const { request } = useAuth()
     const [busy,setBusy] = useState(false)
@@ -48,7 +48,7 @@ export function SaveDialog({ title, description, path, method, payload, onClose,
     const [pending,setPending] = useState<object>()
     async function save(data: object) {
         setBusy(true); setError('')
-        try { await request(path,{method,body:JSON.stringify(data)}); onSaved() }
+        try { const result=await request(path,{method,body:JSON.stringify(data)}); onSaved(result) }
         catch(error) {setError(error instanceof Error ? error.message : 'Unable to save.');setPending(undefined)}
         finally {setBusy(false)}
     }

@@ -1,6 +1,7 @@
 import {
     Body,
     Controller,
+    Get,
     Param,
     ParseUUIDPipe,
     Post,
@@ -22,6 +23,12 @@ import {
 @Controller('staff/billing')
 export class DiscountController {
     constructor(private readonly discounts: DiscountService) { }
+
+    @Get('coupons')
+    @Can(StaffPolicy, 'admin')
+    listCoupons(@CurrentUser() actor: StaffPrincipal) {
+        return this.discounts.listCoupons(actor);
+    }
 
     @Post('coupons')
     @Can(StaffPolicy, 'admin')

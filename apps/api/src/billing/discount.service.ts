@@ -134,6 +134,16 @@ export class DiscountService {
         });
     }
 
+    async listCoupons(actor: StaffPrincipal) {
+        const staff = await this.prisma.staff_user.findUnique({ where: { id: actor.id }, select: { role: true, is_active: true } });
+        if (!staff?.is_active || staff.role !== 'ADMIN') throw new ForbiddenException('Active Admin required');
+        return this.prisma.coupon.findMany({
+            orderBy: { valid_from: 'desc' },
+            select: { id: true, code: true, discount_type: true, discount_value: true, valid_from: true, valid_until: true, is_active: true,
+                invoice_adjustment: { select: { invoice_id: true } } },
+        });
+    }
+
     async applyDiscount(
         actor: StaffPrincipal,
         invoiceId: string,

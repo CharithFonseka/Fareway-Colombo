@@ -22,6 +22,8 @@ import {
     orderSearchSchema,
     customerSearchSchema,
     type CustomerSearchInput,
+    invoiceSearchSchema,
+    type InvoiceSearchInput,
     searchSchema,
     staffQuoteSchema,
     type SearchInput,
@@ -112,7 +114,7 @@ export class WorkspaceController {
     @Header('Cache-Control', 'no-store')
     invoices(
         @CurrentUser() actor: StaffPrincipal,
-        @Query({ schema: searchSchema }) q: SearchInput,
+        @Query({ schema: invoiceSearchSchema }) q: InvoiceSearchInput,
     ) {
         return this.workspace.invoices(actor, q);
     }

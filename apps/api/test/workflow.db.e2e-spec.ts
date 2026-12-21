@@ -42,6 +42,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             vi.unstubAllEnvs();
         });
 
+        it('reads timestamps as UTC instants independently of the database timezone', async () => {
+            const [row] = await prisma.$queryRaw<{ timezone: string; instant: Date }[]>`
+                SELECT current_setting('TimeZone') AS timezone,
+                       '2026-12-21T15:30:00+05:30'::timestamptz AS instant
+            `;
+            expect(row.timezone).toBe('UTC');
+            expect(row.instant.toISOString()).toBe('2026-12-21T10:00:00.000Z');
+        });
+
         it('processes staff guest and walk-in orders and a corporate QR order', async () => {
             const password = 'LaundryTest!123';
             const passwordHash = await app.get(PasswordHasher).hash(password);
@@ -366,6 +375,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                         .set('Authorization', laundryAuth)
                         .send({ type: 'OTHER', note: 'Test issue' })
                         .expect(201);
+                    await http.get('/staff/workspace/orders?attention=issues').set('Authorization', adminAuth).expect(200).expect(response => {
+                        expect(response.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({ id: orderId })]));
+                    });
                     await http
                         .post(`/staff/processing/orders/${orderId}/ready`)
                         .set('Authorization', laundryAuth)
@@ -377,6 +389,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                         .set('Authorization', laundryAuth)
                         .send({ resolutionNote: 'Test resolution' })
                         .expect(201);
+                    await http.get('/staff/workspace/orders?attention=issues').set('Authorization', adminAuth).expect(200).expect(response => {
+                        expect(response.body.rows).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: orderId })]));
+                    });
                 }
                 if (freeReturn) {
                     await http
@@ -424,6 +439,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 .expect(200);
             expect(categoryQueue.body.total).toBe(1);
             expect(categoryQueue.body.rows[0].id).toBe(guestOrder.body.orderId);
+            await http.get('/staff/workspace/orders?attention=duplicates').set('Authorization', cashierAuth).expect(403);
+            await http.get('/staff/workspace/orders?attention=duplicates').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body.rows).toEqual(expect.arrayContaining([expect.objectContaining({ id: guestOrder.body.orderId })]));
+            });
+            await http.post(`/hotel/orders/${guestOrder.body.orderId}/duplicate-override`).set('Authorization', adminAuth).send({ reason: 'Verified exceptional request' }).expect(201);
+            await http.get('/staff/workspace/orders?attention=duplicates').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body.rows).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: guestOrder.body.orderId })]));
+            });
             const guestHandoff = await ready(guestOrder.body.orderId, roomAuth);
             await http
                 .post(`/staff/guest/orders/${guestOrder.body.orderId}/deliver`)
@@ -470,6 +493,20 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 })
                 .expect(201);
             const handoff = await ready(walkIn.body.orderId, cashierAuth);
+            await http.put('/staff/billing/approval-threshold').set('Authorization', adminAuth).send({ thresholdLkr: '100.00' }).expect(200);
+            await http.post(`/staff/${admin.id}/permissions`).set('Authorization', adminAuth).send({ permissionCode: 'APPROVE_HIGH_VALUE_ORDER' }).expect(201);
+            await http.post(`/staff/billing/orders/${walkIn.body.orderId}/request-approval`).set('Authorization', cashierAuth).expect(201);
+            await http.get('/staff/workspace/approvals?status=PENDING').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body.total).toBe(1);
+                expect(response.body.requests[0]).toMatchObject({ id: walkIn.body.orderId });
+            });
+            const approvalPreview = await http.get(`/staff/billing/orders/${walkIn.body.orderId}/approval`).set('Authorization', adminAuth).expect(200);
+            await http.post(`/staff/billing/orders/${walkIn.body.orderId}/approve`).set('Authorization', adminAuth).send({ expectedTotalLkr: '1', expectedTaxRateId: approvalPreview.body.taxRateId }).expect(409);
+            await http.post(`/staff/billing/orders/${walkIn.body.orderId}/approve`).set('Authorization', adminAuth).send({ expectedTotalLkr: approvalPreview.body.totalLkr, expectedTaxRateId: approvalPreview.body.taxRateId }).expect(201);
+            await http.get('/staff/workspace/approvals?status=PENDING').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body.total).toBe(0);
+            });
+            await http.put('/staff/billing/approval-threshold').set('Authorization', adminAuth).send({ thresholdLkr: '100000' }).expect(200);
             await http
                 .post(
                     `/staff/billing/orders/${walkIn.body.orderId}/request-approval`,
@@ -633,16 +670,55 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
 
             const date = colomboBusinessDate(new Date());
             const day = date.toISOString().slice(0, 10);
-            await prisma.day_end_close.create({
-                data: {
-                    business_date: date,
-                    opening_float_lkr: 0,
-                    expected_cash_lkr: 200,
-                    counted_cash_lkr: 200,
-                    status: 'CLOSED',
-                    approved_by_staff_id: admin.id,
-                    closed_at: new Date(),
-                },
+            const previousDay = colomboBusinessDate(past).toISOString().slice(0, 10);
+            // Move this test-only collected order into a completed billing period.
+            await prisma.laundry_order.update({ where: { id: qrOrder.body.orderId }, data: { completed_at: past } });
+            const cyclePath = `/corporate/accounts/${account.id}/invoices`;
+            await http.post(`${cyclePath}/preview`).set('Authorization', adminAuth).send({ periodStart: day }).expect(409);
+            await http.post(`${cyclePath}/preview`).set('Authorization', cashierAuth).send({ periodStart: previousDay }).expect(403);
+            const previewCycle = await http.post(`${cyclePath}/preview`).set('Authorization', adminAuth).send({ periodStart: previousDay }).expect(201);
+            expect(previewCycle.body.orderCount).toBe(1);
+            expect(previewCycle.body.orders[0].id).toBe(qrOrder.body.orderId);
+            expect(await prisma.invoice_line.count({ where: { order_id: qrOrder.body.orderId } })).toBe(0);
+            const confirmation = { periodStart: previousDay, expectedTaxRateId: previewCycle.body.taxRateId, expectedOrderIds: [qrOrder.body.orderId] };
+            await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: '1' }).expect(409);
+            const issuedCycle = await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: previewCycle.body.totalLkr }).expect(201);
+            expect(issuedCycle.body.totalLkr).toBe(previewCycle.body.totalLkr);
+            expect(await prisma.notification.count({ where: { invoice_id: issuedCycle.body.invoiceId, event_name: 'CORPORATE_INVOICE_EMAIL', status: 'PENDING' } })).toBe(1);
+            await http.post(cyclePath).set('Authorization', adminAuth).send({ ...confirmation, expectedTotalLkr: previewCycle.body.totalLkr }).expect(409);
+            for (const permissionCode of ['APPLY_DISCOUNTS', 'ADJUST_INVOICES', 'CLOSE_DAY']) {
+                await http.post(`/staff/${admin.id}/permissions`).set('Authorization', adminAuth).send({ permissionCode }).expect(201);
+            }
+            const billingInvoice = `/staff/billing/invoices/${issuedCycle.body.invoiceId}`;
+            const corrected = (Number(issuedCycle.body.totalLkr)+100).toFixed(2);
+            await http.post(`${billingInvoice}/adjust`).set('Authorization', adminAuth).send({ type: 'PRICE_CHANGE', expectedPayableLkr: issuedCycle.body.totalLkr, correctedPayableLkr: corrected, reason: 'Development test correction' }).expect(201);
+            const coupon = await http.post('/staff/billing/coupons').set('Authorization', adminAuth).send({ code: 'WORKFLOW20', discountType: 'FIXED', discountValue: '20', validFrom: past.toISOString(), validUntil: effectiveFrom }).expect(201);
+            await http.get('/staff/billing/coupons').set('Authorization', cashierAuth).expect(403);
+            await http.get('/staff/billing/coupons').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: coupon.body.id, invoice_adjustment: null })]));
+            });
+            await http.post(`${billingInvoice}/discount`).set('Authorization', adminAuth).send({ type: 'COUPON', expectedPayableLkr: corrected, couponCode: 'WORKFLOW20', reason: 'Development coupon' }).expect(201);
+            await http.get('/staff/billing/coupons').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body[0].invoice_adjustment.invoice_id).toBe(issuedCycle.body.invoiceId);
+            });
+            await http.get(`/staff/workspace/invoices?invoiceType=CORPORATE&adjustmentsOnly=true&from=${day}&to=${day}`).set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({ id: issuedCycle.body.invoiceId, payableLkr: (Number(corrected)-20).toFixed(2) })]));
+            });
+            expect((await prisma.invoice.findUniqueOrThrow({ where: { id: issuedCycle.body.invoiceId } })).total_lkr.toFixed(2)).toBe(issuedCycle.body.totalLkr);
+            const opened = await http.post('/staff/billing/day-end').set('Authorization', adminAuth).send({ businessDate: day, openingFloatLkr: '100', tasks: ['Test receipt review','Test cash count'] }).expect(201);
+            await http.get('/staff/billing/day-end').set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body.rows[0].id).toBe(opened.body.id);
+            });
+            const dayPath = `/staff/billing/day-end/${opened.body.id}`;
+            const detail = await http.get(dayPath).set('Authorization', adminAuth).expect(200);
+            expect(detail.body.expected_cash_lkr).toBe('300.00');
+            await http.post(`${dayPath}/close`).set('Authorization', adminAuth).send({ countedCashLkr: '300' }).expect(409);
+            for (const task of detail.body.day_end_task) await http.post(`${dayPath}/tasks/${task.id}/complete`).set('Authorization', adminAuth).expect(201);
+            await http.post(`${dayPath}/close`).set('Authorization', adminAuth).send({ countedCashLkr: '299' }).expect(409);
+            await http.post(`${dayPath}/close`).set('Authorization', adminAuth).send({ countedCashLkr: '300' }).expect(201);
+            await http.get(dayPath).set('Authorization', adminAuth).expect(200).expect(response => {
+                expect(response.body.status).toBe('CLOSED');
+                expect(response.body.counted_cash_lkr).toBe('300');
             });
             const report = await http
                 .post('/staff/reports/custom')
