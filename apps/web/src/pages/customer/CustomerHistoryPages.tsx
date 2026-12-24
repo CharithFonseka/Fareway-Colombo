@@ -32,6 +32,7 @@ type Preview = {
     totalBeforeTaxAdjustmentLkr: string
 }
 type Order = {
+    handling_note?:string|null
     id: string
     order_ref: string
     status: string
@@ -57,6 +58,7 @@ type Receipt = {
     payment: { amount_lkr: string }[]
 }
 type Tracking = {
+    handlingNote?:string|null
     orderId: string
     orderRef: string
     status: string
@@ -115,6 +117,7 @@ function OrderSummary({ order, guest }: { order: Order; guest: boolean }) {
                     ))}
                 </ol>
             </Card>
+            {order.handling_note && <Card title="Special handling"><p className="order-handling-note">{order.handling_note}</p></Card>}
             <h2>Your items</h2>
             {order.order_item.map((item, index) => (
                 <article className="customer-item" key={index}>
@@ -395,6 +398,7 @@ function WalkInTracking({ token }: { token: string }) {
                         order={{
                             id: data.orderId,
                             order_ref: data.orderRef,
+                            handling_note: data.handlingNote,
                             status: data.status,
                             submitted_at: data.submittedAt,
                             received_at: data.receivedAt,

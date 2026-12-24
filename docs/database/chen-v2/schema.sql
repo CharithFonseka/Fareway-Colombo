@@ -203,6 +203,7 @@ CREATE TABLE laundry_order (
     guest_stay_id uuid REFERENCES guest_stay(id),
     qr_code_id uuid REFERENCES qr_code(id),
     service_tier_id uuid NOT NULL REFERENCES service_tier(id),
+    handling_note varchar(300),
     submitted_by_staff_id uuid REFERENCES staff_user(id),
     intake_staff_id uuid REFERENCES staff_user(id),
     processing_staff_id uuid REFERENCES staff_user(id),

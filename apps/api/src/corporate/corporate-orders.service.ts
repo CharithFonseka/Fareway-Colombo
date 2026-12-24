@@ -175,6 +175,7 @@ export class CorporateOrdersService {
               order_ref: `FW-${randomBytes(12).toString('hex').toUpperCase()}`,
               customer_id: account.customer.id,
               service_tier_id: tier.id,
+              ...(input.handlingNote ? { handling_note: input.handlingNote } : {}),
               submitted_by_staff_id: actor?.id ?? null,
               intake_staff_id: actor?.id ?? null,
               qr_code_id: qrId,

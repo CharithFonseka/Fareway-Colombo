@@ -84,6 +84,7 @@ export function CounterOrderDetail({ id, handoff = false }: { id: string; handof
                             </p>
                         )}
                         <Progress status={order.status} />
+                {order.handling_note && <Card title="Special handling"><p className="order-handling-note">{order.handling_note}</p></Card>}
                         {order.status === 'REQUESTED' ? (
                             <Verification
                                 key={order.id}

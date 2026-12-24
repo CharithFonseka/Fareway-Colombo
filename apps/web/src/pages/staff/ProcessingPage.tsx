@@ -403,6 +403,7 @@ function ProcessingWorkspace({
                 </p>
             )}
             <Progress status={order.status} />
+                {order.handling_note && <Card title="Special handling"><p className="order-handling-note">{order.handling_note}</p></Card>}
             <div className="admin-split">
                 <div className="admin-side">
                     <Card title="Verified garments">

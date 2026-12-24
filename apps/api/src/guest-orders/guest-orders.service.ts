@@ -215,6 +215,7 @@ export class GuestOrdersService {
                             guest_stay_id: stay.id,
                             qr_code_id: qr.id,
                             service_tier_id: tier.id,
+                            ...(input.handlingNote ? { handling_note: input.handlingNote } : {}),
                             intake_staff_id: room.assigned_room_boy_id,
                             source: 'QR',
                             is_internal: false,
@@ -358,6 +359,7 @@ export class GuestOrdersService {
             where: { guest_stay_id: access.stayId },
             select: {
                 id: true,
+                handling_note: true,
                 order_ref: true,
                 status: true,
                 submitted_at: true,
@@ -387,6 +389,7 @@ export class GuestOrdersService {
         return Promise.all(orders.map(async (order) => ({
             id: order.id,
             order_ref: order.order_ref,
+            handling_note: order.handling_note,
             status: order.status,
             submitted_at: order.submitted_at,
             received_at: order.received_at,

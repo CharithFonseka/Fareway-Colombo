@@ -155,6 +155,7 @@ export class StaffOrdersService {
                 customer_id: customerId,
                 guest_stay_id: guestStayId,
                 service_tier_id: tier.id,
+                ...(input.handlingNote ? { handling_note: input.handlingNote } : {}),
                 submitted_by_staff_id: actorId,
                 intake_staff_id: actorId,
                 source: 'STAFF',

@@ -244,3 +244,5 @@
     .staff-profile { max-width: 140px; }
     .workspace-heading h1 { font-size: 26px; }
 }
+
+.order-handling-note { white-space: pre-wrap; overflow-wrap: anywhere; }

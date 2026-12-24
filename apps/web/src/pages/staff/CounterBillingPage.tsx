@@ -346,6 +346,7 @@ function BillingWorkspace({
                     Refresh and review current order
                 </Button>
             )}
+            {order.handling_note && <Card title="Special handling"><p className="order-handling-note">{order.handling_note}</p></Card>}
             <div className="admin-split">
                 <div className="admin-side">
                     <div className="billing-preview-print">

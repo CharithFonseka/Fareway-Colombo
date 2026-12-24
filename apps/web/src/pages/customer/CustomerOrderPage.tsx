@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { apiRequest, ApiError } from '../../api/client'
 import { Button } from '../../components/Button'
@@ -35,9 +35,11 @@ export function CustomerShell({ label, children }: { label: string; children: Re
     )
 }
 export function Heading({ title, subtitle, step }: { title: string; subtitle?: string; step?: number }) {
+    const heading = useRef<HTMLHeadingElement>(null)
+    useEffect(() => { heading.current?.focus() }, [title])
     return (
         <header className="customer-heading">
-            <h1>{title}</h1>
+            <h1 ref={heading} tabIndex={-1}>{title}</h1>
             {subtitle && <p>{subtitle}</p>}
             {step && (
                 <div className="customer-progress" aria-label={'Step ' + step + ' of 3'}>
@@ -192,6 +194,7 @@ function OrderFlow({
         [name, setName] = useState(''),
         [mobile, setMobile] = useState('+94'),
         [email, setEmail] = useState(''),
+        [handlingNote, setHandlingNote] = useState(''),
         [lines, setLines] = useState<Line[]>([]),
         [query, setQuery] = useState(''),
         [tierId, setTierId] = useState(
@@ -310,6 +313,7 @@ function OrderFlow({
                 qrToken: token,
                 serviceTierId: tierId,
                 items: lines,
+                ...(handlingNote.trim() ? { handlingNote: handlingNote.trim() } : {}),
                 ...(walk
                     ? { name: name.trim(), mobile: normalizedMobile(mobile) }
                     : company
@@ -603,7 +607,7 @@ function OrderFlow({
                             </button>
                         ))}
                 </div>
-                <p className="customer-info">Special handling? Tell staff at collection.</p>
+                <label>Special handling (optional)<textarea className="form-control" maxLength={300} value={handlingNote} disabled={busy} onChange={event=>setHandlingNote(event.target.value)} placeholder="Instructions for the laundry team" /></label>
                 <ErrorNotice message={error} />
                 <div className="customer-actions">
                     {company ? (
@@ -636,6 +640,7 @@ function OrderFlow({
                         Edit identification
                     </Button>
                 </Card>
+                {handlingNote.trim() && <Card title="Special handling"><p className="order-handling-note">{handlingNote.trim()}</p></Card>}
                 <h2>Selected items</h2>
                 {lines.map((line) => (
                     <article className="customer-item" key={line.itemTypeId + ':' + line.serviceTypeId}>

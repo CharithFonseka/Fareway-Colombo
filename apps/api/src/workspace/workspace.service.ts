@@ -48,6 +48,7 @@ const exceptionSelect = {
 
 const orderSelect = {
     id: true,
+    handling_note: true,
     order_ref: true,
     status: true,
     source: true,

@@ -41,6 +41,7 @@ export function OrderDetailPage({ id, backQuery }: { id: string; backQuery: stri
                     <Link to={back} className="button button--secondary">Return to orders</Link></>} />}
             {order && <>
                 <OrderProgress status={order.status} />
+                {order.handling_note && <Card title="Special handling"><p className="order-handling-note">{order.handling_note}</p></Card>}
                 <div className="order-workspace detail-workspace">
                     <div className="detail-column">
                         <OrderItems order={order} />

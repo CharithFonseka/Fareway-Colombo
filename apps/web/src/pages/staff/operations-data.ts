@@ -8,6 +8,7 @@ export type Attention = 'overdue' | 'unassigned' | 'approval' | 'all'
 export interface OrderRecord {
     id: string
     order_ref: string
+    handling_note?: string | null
     status: string
     source: string
     is_internal: boolean

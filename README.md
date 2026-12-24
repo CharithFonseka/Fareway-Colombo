@@ -18,14 +18,20 @@ Requires Node.js 24 and pnpm 11.25.0.
 pnpm install
 ```
 
-## Run the current foundation
+## Run the web application
 
-Start each application in a separate terminal from the repository root:
+Apply the database migrations and generate the Prisma client from the repository root.
+
+```powershell
+pnpm --filter api exec prisma migrate deploy --config prisma7.config.ts
+pnpm --filter api exec prisma generate --config prisma7.config.ts
+```
+
+Start the API and web application in separate terminals.
 
 ```powershell
 pnpm --filter api run start:dev
 pnpm --filter web run dev
-pnpm --filter mobile run start
 ```
 
 The API health endpoint is `http://localhost:3000/health`.
@@ -37,7 +43,7 @@ staff authorization and item-specific keys. Production requires configured S3
 storage (`LAUNDRY_PHOTO_BUCKET` and applicable provider credentials). If moving
 existing development evidence to object storage, preserve the recorded object keys.
 
-The web and mobile applications currently display their starter screens.
+Staff sign in at `/staff/login`. Customers begin by scanning a room or counter QR code. Walk-in tracking and corporate invoice links open in the web browser.
 
 ## Architecture
 
@@ -55,7 +61,7 @@ pnpm --filter api run test:e2e
 ```
 
 The PostgreSQL workflow test is opt-in. Create a fresh database named
-`fareway_test_<unique suffix>` and apply the existing Prisma migration to it.
+`fareway_test_<unique suffix>` and apply all Prisma migrations to it.
 Set `TEST_DATABASE_URL` to that database's connection string before running
 `test:e2e`. The test creates sample staff, catalog and order records, so use a
 dedicated empty test database. Its sample prices and tax rate are test data.
@@ -64,6 +70,13 @@ For walk-in tracking links, set `WALK_IN_TRACKING_SECRET` to a separate stable
 secret of at least 32 characters and `WALK_IN_TRACKING_VIEW_URL` to the HTTPS
 customer tracking page. Keep the secret out of Git. The page reads the token
 from the URL fragment and submits it to the walk-in tracking API.
+
+## Web release checks
+
+- Approve the hotel’s prices, surcharge formula, tax rate and high-value approval threshold before using them for live billing.
+- Configure the customer-facing HTTPS URLs and verify delivery through the selected email and messaging providers. Check that the links open the correct order or company invoice.
+- Verify photo storage and access using the deployed storage configuration. Guest folios use manual posting until the hotel supplies a property-management system integration contract.
+- Walk through guest, walk-in, corporate and internal orders with the hotel team, including receipt printing and day-end reconciliation. Cross-customer bill allocation depends on approved accounting rules.
 
 ## Frontend API lookups
 

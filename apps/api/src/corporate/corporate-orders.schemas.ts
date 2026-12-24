@@ -10,6 +10,7 @@ const lineSchema = z.strictObject({
 export const submitCorporateOrderSchema = z.strictObject({
   registeredEmail: corporateEmailSchema,
   serviceTierId: z.uuid(),
+  handlingNote: z.string().trim().min(1).max(300).optional(),
   items: z.array(lineSchema).min(1).max(100).superRefine((items, context) => {
     const seen = new Set<string>();
 

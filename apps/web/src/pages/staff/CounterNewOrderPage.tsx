@@ -428,6 +428,7 @@ function OrderForm({
     const navigate = useNavigate()
     const internal = identity.type === 'INTERNAL'
     const [tier, setTier] = useState(tiers.find((t) => t.name === 'Normal')?.id ?? tiers[0]?.id ?? '')
+    const [handlingNote, setHandlingNote] = useState('')
     const [lines, setLines] = useState<OrderLine[]>([{ itemTypeId: '', serviceTypeId: '', quantity: 1 }])
     const [quote, setQuote] = useState<{ signature: string; data: CounterQuote }>(),
         [busy, setBusy] = useState(false),
@@ -486,6 +487,7 @@ function OrderForm({
             const payload = {
                 serviceTierId: tier,
                 items: lines,
+                ...(handlingNote.trim() ? { handlingNote: handlingNote.trim() } : {}),
                 ...(identity.type === 'WALK_IN'
                     ? { name: identity.name, mobile: identity.mobile }
                     : identity.type === 'CORPORATE'
@@ -757,6 +759,8 @@ function OrderForm({
                             <dd>Physical verification</dd>
                         </div>
                     </dl>
+                    <label className="report-field">Special handling (optional)<textarea className="form-control" maxLength={300} value={handlingNote} disabled={busy} onChange={event=>{setHandlingNote(event.target.value);setReview(false)}} /></label>
+                    {review && handlingNote.trim() && <p className="order-handling-note">{handlingNote.trim()}</p>}
                     {review && (
                         <p className="inline-notice success">
                             Ready to save as Requested. Confirm physical receipt on the next screen.

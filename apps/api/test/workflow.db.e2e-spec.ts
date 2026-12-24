@@ -239,8 +239,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             await prisma.guest_stay.update({where:{id:stay.id},data:{access_code_hash:passwordHash}});
             const guestAccess={qrToken:customerQr.body.token,accessCode:password};
             await http.post('/guest/orders/history').send({...guestAccess,accessCode:'invalid-code'}).expect(401);
-            const publicGuest=await http.post('/guest/orders').send({...input,qrToken:customerQr.body.token}).expect(201);
-            await http.post('/guest/orders/history').send(guestAccess).expect(201).expect(response=>expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({id:publicGuest.body.orderId,status:'REQUESTED',service_tier:expect.objectContaining({name:tier.name})})])));
+            const publicGuest=await http.post('/guest/orders').send({...input,qrToken:customerQr.body.token,handlingNote:'  Fold separately  '}).expect(201);
+            await http.post('/guest/orders/history').send(guestAccess).expect(201).expect(response=>expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({id:publicGuest.body.orderId,status:'REQUESTED',handling_note:'Fold separately',service_tier:expect.objectContaining({name:tier.name})})])));
+            await http.get(`/staff/workspace/orders/${publicGuest.body.orderId}`).set('Authorization',roomAuth).expect(200).expect(response=>expect(response.body.handling_note).toBe('Fold separately'));
             await http.post(`/guest/orders/${publicGuest.body.orderId}/cancel`).send(guestAccess).expect(201);
             await http.post('/guest/orders/history').send(guestAccess).expect(201).expect(response=>expect(response.body).toEqual(expect.arrayContaining([expect.objectContaining({id:publicGuest.body.orderId,status:'CANCELLED'})])));
             const qrContext = await http

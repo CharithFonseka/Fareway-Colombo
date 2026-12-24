@@ -206,6 +206,7 @@ export class WalkInOrdersService {
                             customer_id: customer.id,
                             qr_code_id: qr.id,
                             service_tier_id: tier.id,
+                            ...(input.handlingNote ? { handling_note: input.handlingNote } : {}),
                             source: 'QR',
                             is_internal: false,
                             status: 'REQUESTED',
@@ -286,6 +287,7 @@ export class WalkInOrdersService {
             select: {
                 id: true,
                 order_ref: true,
+                handling_note: true,
                 source: true,
                 is_internal: true,
                 guest_stay_id: true,
@@ -336,6 +338,7 @@ export class WalkInOrdersService {
         return {
             orderId: order.id,
             orderRef: order.order_ref,
+            handlingNote: order.handling_note,
             status: order.status,
             submittedAt: order.submitted_at,
             receivedAt: order.received_at,
