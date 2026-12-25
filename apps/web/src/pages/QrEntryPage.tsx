@@ -24,17 +24,32 @@ export function QrEntryPage() {
         return () => controller.abort()
     }, [token, attempt])
 
+    function retry() {
+        setResult(undefined)
+        setAttempt((value) => value + 1)
+    }
     const current = result?.token === token ? result : undefined
     const fragment = '#' + new URLSearchParams({ qr: token }).toString()
     if(current?.data?.kind==='ROOM') return <Navigate to={'/guest/order'+fragment} replace/>
     return <main className="qr-entry">
         <header className="qr-entry-header"><img src={logo} alt="" /><strong>Fairway Colombo · Laundry</strong></header>
         <div className="qr-entry-content">
-            {!token || token.length > 128 || current?.invalid ? <FeedbackState kind="denied" title="QR code unavailable"
-                description="Please scan an active laundry QR code or contact hotel staff." /> :
+            {!token || token.length > 128 || current?.invalid ? (
+                <FeedbackState
+                    kind="denied"
+                    title="QR unavailable"
+                    description="Scan the latest room or counter QR code, or contact hotel staff."
+                    actions={
+                        <>
+                            {token && token.length <= 128 && <Button onClick={retry}>Try again</Button>}
+                            <Link className="button button--secondary" to="/">Return home</Link>
+                        </>
+                    }
+                />
+            ) :
                 !current ? <FeedbackState kind="loading" title="Checking QR code" description="Please wait while the QR code is validated." /> :
                     !current.data ? <FeedbackState kind="offline" title="Unable to validate QR"
-                        description="Please retry your connection." actions={<Button onClick={() => { setResult(undefined); setAttempt(value => value + 1) }}>Retry</Button>} /> :
+                        description="Please retry your connection." actions={<Button onClick={retry}>Retry</Button>} /> :
                         <Card title="Laundry counter">
                             <p>Choose your customer type to continue.</p>
                             <div className="qr-entry-actions">

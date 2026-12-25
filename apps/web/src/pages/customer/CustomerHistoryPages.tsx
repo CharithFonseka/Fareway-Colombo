@@ -167,7 +167,7 @@ function GuestHistory({ token }: { token: string }) {
         [past, setPast] = useState(false),
         [selected, setSelected] = useState(''),
         [confirm, setConfirm] = useState<Order>(),
-        [notice, setNotice] = useState(''),
+        [cancelled, setCancelled] = useState<Order>(),
         [error, setError] = useState(''),
         [busy, setBusy] = useState(false)
     const selectedOrder =
@@ -200,7 +200,7 @@ function GuestHistory({ token }: { token: string }) {
             )
             setPast(true)
             setSelected(confirm.id)
-            setNotice('Request cancelled.')
+            setCancelled(confirm)
             setConfirm(undefined)
         } catch (err) {
             setConfirm(undefined)
@@ -210,6 +210,21 @@ function GuestHistory({ token }: { token: string }) {
             setBusy(false)
         }
     }
+    if (cancelled)
+        return (
+            <CustomerShell label="Hotel guest">
+                <section className="cancellation-result" role="status">
+                    <span>Cancelled</span>
+                    <h1>Request cancelled</h1>
+                    <p className="text-muted">{cancelled.order_ref} · Current stay</p>
+                    <p>Your request has been cancelled.</p>
+                    <p>No charge applies to this request.</p>
+                    <Button className="full-width" onClick={() => setCancelled(undefined)}>
+                        Back to my laundry
+                    </Button>
+                </section>
+            </CustomerShell>
+        )
     return (
         <CustomerShell label="Hotel guest">
             <Heading title={confirm ? 'Cancel request' : 'My laundry'} subtitle="Current stay" />
@@ -298,11 +313,6 @@ function GuestHistory({ token }: { token: string }) {
                             Past
                         </Button>
                     </div>
-                    {notice && (
-                        <p className="customer-info" role="status">
-                            {notice}
-                        </p>
-                    )}
                     {orders
                         .filter((row) => finished.includes(row.status) === past)
                         .map((row) => (
@@ -347,7 +357,6 @@ function GuestHistory({ token }: { token: string }) {
                         onClick={() => {
                             setOrders(undefined)
                             setCode('')
-                            setNotice('')
                             setConfirm(undefined)
                         }}
                     >

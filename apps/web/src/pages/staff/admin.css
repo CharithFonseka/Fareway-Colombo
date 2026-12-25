@@ -141,6 +141,22 @@
 .admin-page .config-fields:not(fieldset) { display: grid; gap: 16px; }
 .billing-total { color: var(--color-primary); font-size: 1.5rem; }
 .receipt-workspace { max-width: 640px; margin: 48px auto; }
+.corporate-handover {
+    display: grid;
+    justify-items: start;
+    gap: 16px;
+    width: min(100%, 640px);
+    margin: clamp(24px, 10vh, 100px) auto;
+    padding: 24px;
+    background: white;
+    border: 1px solid #d7e0ee;
+    border-radius: 16px;
+    overflow-wrap: anywhere;
+}
+.corporate-handover h1 { margin: 0; font-size: clamp(24px, 3vw, 32px); }
+.corporate-handover p { margin: 0; }
+.corporate-handover .text-muted { font-size: 14px; }
+.corporate-handover .button { min-height: 48px; border-radius: 10px; }
 .receipt-panel { max-width: 640px; margin-inline: auto; }
 .receipt-panel .card h3 { overflow-wrap: anywhere; }
 .receipt-panel .full-width + .full-width { margin-top: 12px; }

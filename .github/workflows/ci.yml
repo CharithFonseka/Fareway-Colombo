@@ -11,6 +11,20 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fareway_test_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fareway_test_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
 
     steps:
       - uses: actions/checkout@v6
@@ -29,7 +43,13 @@ jobs:
       - run: pnpm --filter api exec prisma generate
       - run: pnpm --filter api run lint
       - run: pnpm --filter api run test
-      - run: pnpm --filter api run test:e2e
+      - name: Apply migrations and exercise the isolated PostgreSQL workflow
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/fareway_test_ci
+          TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/fareway_test_ci
+        run: |
+          pnpm --filter api exec prisma migrate deploy --config prisma7.config.ts
+          pnpm --filter api run test:e2e
       - run: pnpm --filter api run build
       - run: pnpm --filter web run lint
       - run: pnpm --filter web run build

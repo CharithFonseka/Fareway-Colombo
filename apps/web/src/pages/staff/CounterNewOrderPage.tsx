@@ -1,6 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useAuth } from '../../auth/AuthProvider'
+import { ApiError } from '../../api/client'
+import { servicesByItem, type AvailableService } from '../../api/available-services'
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { DataTable } from '../../components/DataTable'
@@ -382,7 +384,31 @@ export function RoomBoyNewOrderPage() {
     )
 }
 
-function OrderEditor({ identity, onBack }: { identity: CounterIdentity; onBack?: () => void }) {
+type EditorProps = { identity: CounterIdentity; onBack?: () => void }
+
+function OrderEditor(props: EditorProps) {
+    const { identity } = props
+    if (identity.type === 'INTERNAL') return <CatalogEditor {...props} />
+    const params = new URLSearchParams({ customerType: identity.type })
+    if (identity.type === 'CORPORATE') params.set('corporateAccountId', identity.accountId)
+    return <PricedEditor {...props} path={'/staff/workspace/available-services?' + params} />
+}
+
+function PricedEditor({ path, ...props }: EditorProps & { path: string }) {
+    const query = useOperationsQuery<AvailableService[]>(path)
+    return (
+        <QueryView query={query}>
+            {(pairs) => <CatalogEditor {...props} allowed={servicesByItem(pairs)} reloadRates={query.reload} />}
+        </QueryView>
+    )
+}
+
+type RateProps = {
+    allowed?: Map<string, Set<string>>
+    reloadRates?: () => void
+}
+
+function CatalogEditor({ identity, onBack, allowed, reloadRates }: EditorProps & RateProps) {
     const items = useOperationsQuery<CounterItem[]>('/catalog/items'),
         services = useOperationsQuery<CounterItem[]>('/catalog/services'),
         tiers = useOperationsQuery<CounterTier[]>('/catalog/tiers')
@@ -396,7 +422,9 @@ function OrderEditor({ identity, onBack }: { identity: CounterIdentity; onBack?:
                                 {(tierData) => (
                                     <OrderForm
                                         identity={identity}
-                                        items={itemData}
+                                        items={itemData.filter((item) => !allowed || allowed.has(item.id))}
+                                        allowed={allowed}
+                                        reloadRates={reloadRates}
                                         services={serviceData}
                                         tiers={tierData}
                                         onBack={onBack}
@@ -413,20 +441,21 @@ function OrderEditor({ identity, onBack }: { identity: CounterIdentity; onBack?:
 
 function OrderForm({
     identity,
+    allowed,
+    reloadRates,
     items,
     services,
     tiers,
     onBack,
-}: {
-    identity: CounterIdentity
+}: EditorProps & RateProps & {
     items: CounterItem[]
     services: CounterItem[]
     tiers: CounterTier[]
-    onBack?: () => void
 }) {
     const { request } = useAuth()
     const navigate = useNavigate()
     const internal = identity.type === 'INTERNAL'
+    const [needsRefresh, setNeedsRefresh] = useState(false)
     const [tier, setTier] = useState(tiers.find((t) => t.name === 'Normal')?.id ?? tiers[0]?.id ?? '')
     const [handlingNote, setHandlingNote] = useState('')
     const [lines, setLines] = useState<OrderLine[]>([{ itemTypeId: '', serviceTypeId: '', quantity: 1 }])
@@ -444,13 +473,19 @@ function OrderForm({
             (line) =>
                 !!line.itemTypeId &&
                 !!line.serviceTypeId &&
+                (!allowed || allowed.get(line.itemTypeId)?.has(line.serviceTypeId)) &&
                 Number.isInteger(line.quantity) &&
                 line.quantity > 0 &&
                 line.quantity <= 100000,
         ) &&
         new Set(lines.map((line) => line.itemTypeId + ':' + line.serviceTypeId)).size === lines.length
     function update(index: number, field: keyof OrderLine, value: string | number) {
-        setLines((old) => old.map((line, i) => (i === index ? { ...line, [field]: value } : line)))
+        setLines((old) => old.map((line, i) => {
+            if (i !== index) return line
+            if (field === 'itemTypeId' && allowed && !allowed.get(String(value))?.has(line.serviceTypeId))
+                return { ...line, itemTypeId: String(value), serviceTypeId: '' }
+            return { ...line, [field]: value }
+        }))
         setReview(false)
         setError('')
     }
@@ -474,6 +509,7 @@ function OrderForm({
             }
             setReview(true)
         } catch (err) {
+            if (err instanceof ApiError && err.status === 422 && reloadRates) setNeedsRefresh(true)
             setError(err instanceof Error ? err.message : 'Unable to calculate pricing.')
         } finally {
             setBusy(false)
@@ -510,6 +546,7 @@ function OrderForm({
             )
             navigate('/staff/intake/' + result.orderId, { replace: true, state: { created: true } })
         } catch (err) {
+            if (err instanceof ApiError && err.status === 422 && reloadRates) setNeedsRefresh(true)
             setError(err instanceof Error ? err.message : 'Unable to create order.')
             setBusy(false)
         }
@@ -552,6 +589,17 @@ function OrderForm({
                     </Button>
                 </div>
             </header>
+            {needsRefresh && (
+                <p className="inline-notice" role="status">
+                    The current order could not be priced. Refreshing clears this draft and reloads the available services.
+                    <Button disabled={busy} variant="secondary" onClick={reloadRates}>Reload services</Button>
+                </p>
+            )}
+            {allowed && !items.length && (
+                <p role="alert" className="error-message">
+                    No services are priced for this customer. Ask an administrator to check the current rates.
+                </p>
+            )}
             {internal && (
                 <p className="inline-notice">Internal order · No customer, pricing or payment required.</p>
             )}
@@ -618,14 +666,16 @@ function OrderForm({
                                                 <select
                                                     className="form-control"
                                                     aria-label={'Service ' + (index + 1)}
-                                                    disabled={busy}
+                                                    disabled={busy || !line.itemTypeId}
                                                     value={line.serviceTypeId}
                                                     onChange={(e) =>
                                                         update(index, 'serviceTypeId', e.target.value)
                                                     }
                                                 >
                                                     <option value="">Choose service</option>
-                                                    {services.map((service) => (
+                                                    {services.filter((service) =>
+                                                        !allowed || allowed.get(line.itemTypeId)?.has(service.id),
+                                                    ).map((service) => (
                                                         <option key={service.id} value={service.id}>
                                                             {service.name}
                                                         </option>

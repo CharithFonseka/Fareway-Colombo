@@ -206,8 +206,9 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
                 expect.objectContaining({ kind: 'COUNTER', code: expect.objectContaining({ id: qr.id }) }),
             ]));
             const roomQr = await http.post(`/hotel/rooms/${room.id}/qr/rotate`).set('Authorization', adminAuth).expect(201);
+            const availableServices = [{ itemTypeId: item.id, serviceTypeId: service.id }];
             await http.post('/ordering/qr').send({ qrToken: roomQr.body.token })
-                .expect(201, { kind: 'ROOM', roomNo: room.room_no, customerTypes: ['GUEST'] });
+                .expect(201, { kind: 'ROOM', roomNo: room.room_no, customerTypes: ['GUEST'], availableServices });
             await http.patch(`/hotel/qr/${roomQr.body.id}/deactivate`).set('Authorization', adminAuth).expect(200);
             await http.post('/ordering/qr').send({ qrToken: roomQr.body.token }).expect(404);
             const customerQr=await http.post(`/hotel/rooms/${room.id}/qr/rotate`).set('Authorization',adminAuth).expect(201);
@@ -255,7 +256,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             await http
                 .post('/ordering/corporate-identity')
                 .send({ qrToken, registeredEmail: account.registered_email })
-                .expect(201, { valid: true });
+                .expect(201, { valid: true, availableServices });
             await http
                 .post('/ordering/corporate-identity')
                 .send({ qrToken, registeredEmail: 'unknown@example.test' })
@@ -689,8 +690,43 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)(
             const previous = await prisma.price_rule.findUniqueOrThrow({ where: { id: contract.body.id } });
             expect(previous.unit_price_lkr.toFixed(2)).toBe('300.00');
             expect(previous.effective_until?.toISOString()).toBe(effectiveFrom);
-            const walkRule = await prisma.price_rule.findFirstOrThrow({ where: { customer_type: 'WALK_IN' } });
+            const contractPairs = [{ itemTypeId: additionalItem.body.id, serviceTypeId: additionalService.body.id }];
+            // A scheduled price does not make a service selectable today.
+            await prisma.price_rule.create({
+                data: {
+                    customer_type: 'WALK_IN',
+                    item_type_id: additionalItem.body.id,
+                    service_type_id: additionalService.body.id,
+                    unit_price_lkr: 100,
+                    effective_from: new Date(effectiveFrom),
+                },
+            });
+            const counter = await http.post('/hotel/qr/counter/rotate')
+                .set('Authorization', adminAuth).expect(201);
+            const activeToken = counter.body.token;
+            await http.post('/ordering/corporate-identity')
+                .send({ qrToken: activeToken, registeredEmail: 'new@example.test' })
+                .expect(201, { valid: true, availableServices: contractPairs });
+            await http.post('/ordering/corporate-identity')
+                .send({ qrToken: activeToken, registeredEmail: account.registered_email })
+                .expect(201, { valid: true, availableServices });
+            const availability = '/staff/workspace/available-services';
+            const accountQuery = { customerType: 'CORPORATE', corporateAccountId: newCompany.body.id };
+            await http.get(availability).query(accountQuery).set('Authorization', cashierAuth)
+                .expect(200, contractPairs);
+            await http.get(availability).query(accountQuery).set('Authorization', roomAuth).expect(403);
+            await http.get(availability).query({ customerType: 'CORPORATE' })
+                .set('Authorization', cashierAuth).expect(400);
+            await http.get(availability).query({ ...accountQuery, customerType: 'GUEST' })
+                .set('Authorization', adminAuth).expect(400);
+            await http.get(availability).query({ customerType: 'GUEST' })
+                .set('Authorization', roomAuth).expect(200, availableServices);
+            const walkRule = await prisma.price_rule.findFirstOrThrow({
+                where: { customer_type: 'WALK_IN', item_type_id: item.id, service_type_id: service.id },
+            });
             await http.post(`/catalog/price-rules/${walkRule.id}/replace`).set('Authorization', adminAuth).send({ unitPriceLkr: '275', effectiveFrom }).expect(201);
+            await http.post('/ordering/qr').send({ qrToken: activeToken })
+                .expect(201, { kind: 'COUNTER', customerTypes: ['WALK_IN', 'CORPORATE'], availableServices });
             expect((await prisma.order_item.findFirstOrThrow({ where: { order_id: walkIn.body.orderId } })).unit_price_lkr.toFixed(2)).toBe('250.00');
             await http.post('/catalog/tax-rates').set('Authorization', adminAuth).send({ percent: '12', effectiveFrom }).expect(201);
             expect((await prisma.invoice.findUniqueOrThrow({ where: { id: collect.body.invoiceId } })).tax_percent.toFixed(2)).toBe('10.00');

@@ -19,6 +19,7 @@ import { normalizeWalkInMobile } from '../walk-in-orders/walk-in-orders.service.
 import {
     quoteSchema,
     staffQuoteSchema,
+    staffAvailabilitySchema,
     type SearchInput,
     type OrderSearchInput,
     type CustomerSearchInput,
@@ -225,6 +226,55 @@ export class WorkspaceService {
         };
     }
 
+    // Only expose the selectable pairs. Prices are still checked at quote and submission.
+    private async availableServices(customerType: string, accountId: string | null) {
+        const now = new Date();
+        const pairs = await this.prisma.price_rule.groupBy({
+            by: ['item_type_id', 'service_type_id'],
+            where: {
+                customer_type: customerType,
+                corporate_account_id: accountId,
+                item_type: { is_active: true },
+                service_type: { is_active: true },
+                effective_from: { lte: now },
+                OR: [{ effective_until: null }, { effective_until: { gt: now } }],
+            },
+            having: { id: { _count: { equals: 1 } } },
+        });
+        return pairs.map((pair) => ({
+            itemTypeId: pair.item_type_id,
+            serviceTypeId: pair.service_type_id,
+        }));
+    }
+
+    async orderingContext(token: string) {
+        const context = await this.resolveQr(token);
+        const type = context.kind === 'ROOM' ? 'GUEST' : 'WALK_IN';
+        return { ...context, availableServices: await this.availableServices(type, null) };
+    }
+
+    private requirePriceAccess(actor: StaffPrincipal, customerType: string) {
+        this.require(actor, customerType === 'GUEST'
+            ? ['ADMIN', 'ROOM_BOY', 'CASHIER']
+            : ['ADMIN', 'CASHIER']);
+    }
+
+    async staffAvailability(actor: StaffPrincipal, input: z.infer<typeof staffAvailabilitySchema>) {
+        this.requirePriceAccess(actor, input.customerType);
+        if (input.corporateAccountId) {
+            const account = await this.prisma.corporate_account.findFirst({
+                where: {
+                    id: input.corporateAccountId,
+                    is_active: true,
+                    customer: { is_active: true },
+                },
+                select: { id: true },
+            });
+            if (!account) throw new NotFoundException('Corporate account unavailable');
+        }
+        return this.availableServices(input.customerType, input.corporateAccountId ?? null);
+    }
+
     async quote(input: z.infer<typeof quoteSchema>) {
         const context = await this.resolveQr(input.qrToken);
         if (!context.customerTypes.includes(input.customerType))
@@ -248,19 +298,14 @@ export class WorkspaceService {
             throw new NotFoundException(
                 'Company account unavailable. Contact the cashier.',
             );
-        return { valid: true };
+        return { valid: true, availableServices: await this.availableServices('CORPORATE', account.id) };
     }
 
     async staffQuote(
         actor: StaffPrincipal,
         input: z.infer<typeof staffQuoteSchema>,
     ) {
-        this.require(
-            actor,
-            input.customerType === 'GUEST'
-                ? ['ADMIN', 'ROOM_BOY', 'CASHIER']
-                : ['ADMIN', 'CASHIER'],
-        );
+        this.requirePriceAccess(actor, input.customerType);
         return this.calculateQuote(input, input.corporateAccountId ?? null);
     }
 

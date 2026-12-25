@@ -299,7 +299,7 @@ function BillingWorkspace({
                     ? 'Payment recorded.' +
                           (change ? ' Change ' + formatLkr(amount(change)) + ' returned.' : '')
                     : corporate
-                      ? 'Corporate handover complete.'
+                      ? ''
                       : 'Guest delivery confirmed. Folio charge pending.',
             )
         } catch (err) {
@@ -910,6 +910,10 @@ interface Receipt {
     payment: { method: string; amount_lkr: string; status: string; maskedReference: string | null }[]
     folio_posting_folio_posting_invoice_idToinvoice: { status: string } | null
 }
+function collectedLabel(order: CounterOrder) {
+    const count = order.order_item.reduce((total, item) => total + (item.handoff_qty ?? 0), 0)
+    return count + (count === 1 ? ' item collected.' : ' items collected.')
+}
 export function CounterReceipt({ order }: { order: CounterOrder }) {
     const query = useOperationsQuery<Receipt[]>('/staff/workspace/invoices?orderId=' + order.id)
     return (
@@ -1022,19 +1026,20 @@ export function CounterReceipt({ order }: { order: CounterOrder }) {
                             </Button>
                         </Card>
                     </div>
+                ) : order.customer?.customer_type === 'CORPORATE' ? (
+                    <section className="corporate-handover" role="status">
+                        <Badge variant="success">Collected</Badge>
+                        <h1>Corporate handover complete</h1>
+                        <p className="text-muted">{order.order_ref} · {customerLabel(order)}</p>
+                        <p>{collectedLabel(order)}</p>
+                        <p>Added to the company’s billing cycle.</p>
+                        <Link className="button button--primary full-width" to="/staff/handoff">
+                            Return to ready queue
+                        </Link>
+                    </section>
                 ) : (
-                    <Card
-                        title={
-                            order.customer?.customer_type === 'CORPORATE'
-                                ? 'Corporate handover complete'
-                                : 'Invoice status'
-                        }
-                    >
-                        <p>
-                            {order.customer?.customer_type === 'CORPORATE'
-                                ? 'Collected for the corporate billing cycle. No per-order payment was recorded.'
-                                : 'No invoice is available for this order.'}
-                        </p>
+                    <Card title="Invoice status">
+                        <p>No invoice is available for this order.</p>
                         <Link className="button button--primary" to="/staff/handoff">
                             Return to ready queue
                         </Link>

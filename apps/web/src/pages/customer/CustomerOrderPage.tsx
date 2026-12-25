@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { apiRequest, ApiError } from '../../api/client'
+import { servicesByItem, type AvailableService } from '../../api/available-services'
 import { Button } from '../../components/Button'
 import { Card } from '../../components/Card'
 import { Badge } from '../../components/Badge'
@@ -72,7 +73,12 @@ export function MoneyRow({
         </div>
     )
 }
-type QrContext = { kind: 'ROOM' | 'COUNTER'; roomNo?: string; customerTypes: string[] }
+type QrContext = {
+    kind: 'ROOM' | 'COUNTER'
+    roomNo?: string
+    customerTypes: string[]
+    availableServices: AvailableService[]
+}
 type CatalogItem = { id: string; name: string; handling_note?: string | null }
 type Tier = { id: string; name: string; turnaround_hours: number; surcharge_percent: string }
 type Catalog = { items: CatalogItem[]; services: CatalogItem[]; tiers: Tier[] }
@@ -191,9 +197,12 @@ function OrderFlow({
         company = type === 'CORPORATE',
         room = 'Room ' + (context.roomNo ?? ''),
         [step, setStep] = useState(0),
+        [picker, setPicker] = useState<{ index: number; service: string }>(),
         [name, setName] = useState(''),
         [mobile, setMobile] = useState('+94'),
         [email, setEmail] = useState(''),
+        [contract, setContract] = useState<{ email: string; availableServices: AvailableService[] }>(),
+        [standardServices, setStandardServices] = useState(context.availableServices),
         [handlingNote, setHandlingNote] = useState(''),
         [lines, setLines] = useState<Line[]>([]),
         [query, setQuery] = useState(''),
@@ -208,8 +217,10 @@ function OrderFlow({
         [result, setResult] = useState<Submitted>(),
         [uncertain, setUncertain] = useState(false),
         [copy, setCopy] = useState('')
-    const tier = catalog.tiers.find((t) => t.id === tierId),
+    const allowed = servicesByItem(company ? contract?.availableServices ?? [] : standardServices),
+        tier = catalog.tiers.find((t) => t.id === tierId),
         count = lines.reduce((sum, line) => sum + line.quantity, 0),
+        countLabel = count + (count === 1 ? ' item' : ' items'),
         contextText = guest ? room : company ? 'Company order' : 'Counter order',
         valid =
             !!tierId &&
@@ -218,7 +229,7 @@ function OrderFlow({
             new Set(lines.map((line) => line.itemTypeId + ':' + line.serviceTypeId)).size === lines.length &&
             lines.every(
                 (line) =>
-                    line.serviceTypeId &&
+                    allowed.get(line.itemTypeId)?.has(line.serviceTypeId) &&
                     Number.isInteger(line.quantity) &&
                     line.quantity > 0 &&
                     line.quantity <= 100000,
@@ -260,6 +271,44 @@ function OrderFlow({
                     ),
         )
     }
+    function refreshLines(pairs: AvailableService[]) {
+        const current = servicesByItem(pairs)
+        setLines((old) => old.filter((line) => current.get(line.itemTypeId)?.has(line.serviceTypeId)))
+        setQuote(undefined)
+    }
+    async function loadContract() {
+        const registeredEmail = email.trim().toLowerCase()
+        const result = await post<{ availableServices: AvailableService[] }>(
+            '/ordering/corporate-identity',
+            { qrToken: token, registeredEmail },
+        )
+        if (contract?.email !== registeredEmail) {
+            setLines([])
+            setQuery('')
+            setHandlingNote('')
+        } else {
+            refreshLines(result.availableServices)
+        }
+        setContract({ email: registeredEmail, availableServices: result.availableServices })
+        return result.availableServices
+    }
+    async function recoverUnavailableServices() {
+        setStep(1)
+        setQuote(undefined)
+        try {
+            if (company) {
+                await loadContract()
+            } else {
+                const data = await post<QrContext>('/ordering/qr', { qrToken: token })
+                setStandardServices(data.availableServices)
+                refreshLines(data.availableServices)
+            }
+            setError('The services available for your order have changed. Check your items and service speed before continuing.')
+        } catch {
+            setStep(0)
+            setError('Unable to refresh available services. Scan the QR code again or ask at the laundry counter.')
+        }
+    }
     async function identify() {
         setError('')
         if (walk && (!name.trim() || !validMobile(mobile))) {
@@ -269,7 +318,11 @@ function OrderFlow({
         if (company) {
             setBusy(true)
             try {
-                await post('/ordering/corporate-identity', { qrToken: token, registeredEmail: email.trim() })
+                const pairs = await loadContract()
+                if (!pairs.length) {
+                    setError('No services are available for this company. Please contact the laundry counter.')
+                    return
+                }
             } catch (err) {
                 setError(
                     err instanceof ApiError && err.status === 404
@@ -299,7 +352,8 @@ function OrderFlow({
                 )
             setStep(2)
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Unable to calculate estimate.')
+            if (err instanceof ApiError && err.status === 422) await recoverUnavailableServices()
+            else setError(err instanceof Error ? err.message : 'Unable to calculate estimate.')
         } finally {
             setBusy(false)
         }
@@ -330,7 +384,8 @@ function OrderFlow({
             if (!(err instanceof ApiError) || err.status >= 500) {
                 setUncertain(true)
                 setError('Submission may have been received. Check with staff before submitting again.')
-            } else if (guest && err.status === 409)
+            } else if (err.status === 422) await recoverUnavailableServices()
+            else if (guest && err.status === 409)
                 setError('A pending request may already exist. Open My laundry or contact your room boy.')
             else setError(err.message)
         } finally {
@@ -445,6 +500,7 @@ function OrderFlow({
                                         required
                                         type="email"
                                         value={email}
+                                        disabled={busy}
                                         maxLength={254}
                                         onChange={(e) => setEmail(e.target.value)}
                                     />
@@ -475,6 +531,48 @@ function OrderFlow({
                 </div>
             </>
         )
+    if (picker) {
+        const line = lines[picker.index]
+        const item = catalog.items.find((row) => row.id === line.itemTypeId)
+        const choices = catalog.services.filter((service) =>
+            allowed.get(line.itemTypeId)?.has(service.id) &&
+            !lines.some((other, i) => i !== picker.index && other.itemTypeId === line.itemTypeId &&
+                other.serviceTypeId === service.id),
+        )
+        return (
+            <>
+                <Heading title="Choose a service" subtitle={item?.name + ' · Select one service'} />
+                <fieldset className="service-picker">
+                    <legend className="sr-only">Service for {item?.name}</legend>
+                    {choices.map((service) => (
+                        <label key={service.id}>
+                            <input
+                                type="radio"
+                                name="service"
+                                value={service.id}
+                                checked={picker.service === service.id}
+                                onChange={() => setPicker({ ...picker, service: service.id })}
+                            />
+                            {service.name}
+                        </label>
+                    ))}
+                </fieldset>
+                <small>{company ? 'Your agreed contract rates apply.' : 'Rates update from the current quote.'}</small>
+                <div className="customer-actions">
+                    <Button
+                        disabled={!picker.service}
+                        onClick={() => {
+                            setQuantity(line.itemTypeId, line.quantity, picker.service, picker.index)
+                            setPicker(undefined)
+                        }}
+                    >
+                        Apply service
+                    </Button>
+                    <Button variant="secondary" onClick={() => setPicker(undefined)}>Back to items</Button>
+                </div>
+            </>
+        )
+    }
     if (step === 1)
         return (
             <>
@@ -488,9 +586,15 @@ function OrderFlow({
                         onChange={(e) => setQuery(e.target.value)}
                     />
                 </label>
+                {!allowed.size ? (
+                    <ErrorNotice message="No priced services are available. Please contact the laundry counter." />
+                ) : !catalog.items.some((item) => allowed.has(item.id) && item.name.toLowerCase().includes(query.toLowerCase())) && (
+                    <p role="status">No matching garments. Try another search.</p>
+                )}
                 {catalog.items
-                    .filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
+                    .filter((item) => allowed.has(item.id) && item.name.toLowerCase().includes(query.toLowerCase()))
                     .map((item) => {
+                        const services = catalog.services.filter((service) => allowed.get(item.id)?.has(service.id))
                         const selected = lines
                             .map((line, index) => ({ line, index }))
                             .filter((row) => row.line.itemTypeId === item.id)
@@ -510,35 +614,15 @@ function OrderFlow({
                                             <div>
                                                 <strong>{item.name}</strong>
                                                 {qty > 0 ? (
-                                                    <select
-                                                        className="form-control customer-service"
+                                                    <Button
+                                                        variant="secondary"
+                                                        className="customer-service"
                                                         aria-label={'Service for ' + item.name + suffix}
-                                                        value={line?.serviceTypeId ?? ''}
                                                         disabled={busy}
-                                                        onChange={(event) =>
-                                                            setQuantity(
-                                                                item.id,
-                                                                qty,
-                                                                event.target.value,
-                                                                index,
-                                                            )
-                                                        }
+                                                        onClick={() => setPicker({ index, service: line?.serviceTypeId ?? '' })}
                                                     >
-                                                        <option value="">Select service</option>
-                                                        {catalog.services.map((service) => (
-                                                            <option
-                                                                key={service.id}
-                                                                value={service.id}
-                                                                disabled={selected.some(
-                                                                    (row) =>
-                                                                        row.index !== index &&
-                                                                        row.line.serviceTypeId === service.id,
-                                                                )}
-                                                            >
-                                                                {service.name}
-                                                            </option>
-                                                        ))}
-                                                    </select>
+                                                        {services.find((service) => service.id === line?.serviceTypeId)?.name ?? 'Select service'}
+                                                    </Button>
                                                 ) : (
                                                     <small>Select quantity</small>
                                                 )}
@@ -574,7 +658,7 @@ function OrderFlow({
                                     )
                                 })}
                                 {selected.length > 0 &&
-                                    selected.length < catalog.services.length &&
+                                    selected.length < services.length &&
                                     selected.every((row) => row.line.serviceTypeId) && (
                                         <button
                                             className="table-action plain-action"
@@ -611,10 +695,10 @@ function OrderFlow({
                 <ErrorNotice message={error} />
                 <div className="customer-actions">
                     {company ? (
-                        <p>{count} items · Contract rates</p>
+                        <p>{countLabel} · Contract rates</p>
                     ) : (
                         <MoneyRow
-                            label={count + ' items · Estimate'}
+                            label={countLabel + ' · Estimate'}
                             value={quote?.totalLkr ?? quote?.totalBeforeTaxLkr ?? null}
                         />
                     )}
@@ -685,7 +769,7 @@ function OrderFlow({
                     </Card>
                 ) : (
                     <Card title="Contract billing">
-                        <p>{count} items · Final amount uses verified counts and agreed company rates.</p>
+                        <p>{countLabel} · Final amount uses verified counts and agreed company rates.</p>
                     </Card>
                 )}
                 <p className="customer-info">
@@ -725,7 +809,7 @@ function OrderFlow({
                     Copy reference
                 </Button>
             </div>
-            <Card title={count + ' items · ' + tier?.name + ' (' + result.turnaroundHours + 'h)'}>
+            <Card title={countLabel + ' · ' + tier?.name + ' (' + result.turnaroundHours + 'h)'}>
                 <p>Submitted {formatDateTime(result.submittedAt)}</p>
                 <p>
                     {guest

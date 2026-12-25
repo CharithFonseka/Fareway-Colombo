@@ -83,13 +83,18 @@ export const quoteSchema = quoteItemsSchema.extend({
     qrToken: qrSchema.shape.qrToken,
     customerType: z.enum(['GUEST', 'WALK_IN']),
 });
-export const staffQuoteSchema = quoteItemsSchema
-    .extend({
-        customerType: z.enum(['GUEST', 'WALK_IN', 'CORPORATE']),
-        corporateAccountId: z.uuid().optional(),
-    })
-    .refine(
-        (input) =>
-            (input.customerType === 'CORPORATE') === !!input.corporateAccountId,
-        'Corporate account required only for corporate quotes',
-    );
+const availabilitySchema = z.strictObject({
+    customerType: z.enum(['GUEST', 'WALK_IN', 'CORPORATE']),
+    corporateAccountId: z.uuid().optional(),
+});
+function validAccount(input: z.infer<typeof availabilitySchema>) {
+    return (input.customerType === 'CORPORATE') === !!input.corporateAccountId;
+}
+export const staffAvailabilitySchema = availabilitySchema.refine(
+    validAccount,
+    'Corporate account required only for corporate orders',
+);
+export const staffQuoteSchema = quoteItemsSchema.extend(availabilitySchema.shape).refine(
+    validAccount,
+    'Corporate account required only for corporate quotes',
+);

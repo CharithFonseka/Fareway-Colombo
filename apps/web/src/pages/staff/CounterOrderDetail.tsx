@@ -30,6 +30,7 @@ type IssueDraft = {
 }
 type LineDraft = { verifiedQuantity: number; correctionReason: string; issues: IssueDraft[] }
 
+
 export function CounterOrderDetail({ id, handoff = false }: { id: string; handoff?: boolean }) {
     const query = useOperationsQuery<CounterOrder>('/staff/workspace/orders/' + id)
     const { state } = useAuth()
@@ -46,10 +47,12 @@ export function CounterOrderDetail({ id, handoff = false }: { id: string; handof
                 {(order) => order.status==='READY'&&!order.is_internal ? <>
                     <Link className="table-action" to="/staff/handoff">← Back to ready queue</Link>
                     <CounterBillingPage order={order} onCompleted={message=>{setNotice(message);query.reload()}} onRefresh={query.reload}/>
-                </> : handoff&&!roomBoy&&!order.is_internal&&['DELIVERED','COLLECTED'].includes(order.status) ? <div className="receipt-workspace">
-                    {notice&&<p className="inline-notice success" role="status">{notice}</p>}
-                    <CounterReceipt order={order}/>
-                </div> : (
+                </> : handoff && !roomBoy && !order.is_internal && ['DELIVERED', 'COLLECTED'].includes(order.status) ? (
+                    <div className="receipt-workspace">
+                        {notice && <p className="inline-notice success" role="status">{notice}</p>}
+                        <CounterReceipt order={order} />
+                    </div>
+                ) : (
                     <>
                         <header className="operation-heading">
                             <div>
