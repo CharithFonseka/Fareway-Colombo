@@ -12,6 +12,7 @@ import {
 } from '../notifications/order-notification.js';
 import { colomboBusinessDate } from './business-date.js';
 import { calculateFinalInvoice } from './final-invoice.js';
+import { collectionDiscount } from './collection-discount.js';
 import { requireHighValueApproval } from './approval-gate.js';
 import { newInvoiceNo } from './invoice-number.js';
 import { planPaidHandoff } from './paid-handoff.plan.js';
@@ -137,22 +138,10 @@ export class WalkInCollectionService {
                         calculated.totalLkr,
                         tax.id,
                     );
-                    let discount = new Prisma.Decimal(0);
-                    let couponId: string | null = null;
-                    if (input.discount) {
-                        const grant = await tx.staff_permission_grant.findFirst({ where: { staff_user_id: actor.id, permission_code: 'APPLY_DISCOUNTS', revoked_at: null }, select: { id: true } });
-                        if (!grant) throw new ForbiddenException('APPLY_DISCOUNTS permission required');
-                        if (!calculated.totalLkr.eq(input.discount.expectedPayableLkr)) throw new ConflictException('Invoice amount changed; reload');
-                        if (input.discount.type === 'MANUAL_DISCOUNT') discount = new Prisma.Decimal(input.discount.amountLkr);
-                        else {
-                            const coupon = await tx.coupon.findUnique({ where: { code: input.discount.couponCode }, include: { invoice_adjustment: { select: { id: true } } } });
-                            if (!coupon?.is_active || coupon.valid_from > completedAt || coupon.valid_until <= completedAt || coupon.invoice_adjustment) throw new ConflictException('Coupon unavailable');
-                            couponId = coupon.id;
-                            discount = coupon.discount_type === 'FIXED' ? coupon.discount_value : calculated.totalLkr.times(coupon.discount_value).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
-                        }
-                        if (discount.lte(0) || discount.gt(calculated.totalLkr)) throw new ConflictException('Invalid discount amount');
-                    }
+                    if ((input.expectedTotalLkr!==undefined && !calculated.totalLkr.eq(input.expectedTotalLkr)) || (input.expectedTaxRateId!==undefined && tax.id!==input.expectedTaxRateId)) throw new ConflictException('Billing preview changed; reload and reconfirm');
+                    const {discount,couponId}=await collectionDiscount(tx,actor.id,calculated.totalLkr,completedAt,input.discount);
                     const payable = calculated.totalLkr.minus(discount);
+                    if(input.expectedPayableLkr!==undefined && !payable.eq(input.expectedPayableLkr)) throw new ConflictException('Payable amount changed; reload and reconfirm');
                     const payments = input.payments?.map(payment => ({ ...payment, amount: new Prisma.Decimal(payment.amountLkr) })) ?? (input.payment ? [{ ...input.payment, amount: payable }] : []);
                     const paymentTotal = payments.reduce((sum, payment) => sum.plus(payment.amount), new Prisma.Decimal(0));
                     if (payments.some(payment => payment.amount.lte(0)) || !paymentTotal.eq(payable)) throw new ConflictException('Confirmed payments must equal the payable amount');

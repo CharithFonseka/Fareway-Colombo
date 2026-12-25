@@ -7,9 +7,7 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
-import {
-    queueCustomerOrderNotification,
-} from '../notifications/order-notification.js';
+import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import { colomboBusinessDate } from './business-date.js';
 import { corporateBillingPeriod } from './corporate-billing-period.js';
 import { calculateFinalInvoice } from './final-invoice.js';
@@ -33,7 +31,7 @@ function rethrowWriteConflict(error: unknown): never {
 
 @Injectable()
 export class CorporateBillingService {
-    constructor(private readonly prisma: PrismaService) { }
+    constructor(private readonly prisma: PrismaService) {}
 
     private async requireRole(
         tx: Prisma.TransactionClient,
@@ -111,15 +109,11 @@ export class CorporateBillingService {
                         );
                     }
 
-                    const handoff = planPaidHandoff(
-                        order.order_item,
-                        input,
-                    );
+                    const handoff = planPaidHandoff(order.order_item, input);
                     if (
                         order.order_item.some(
                             (item) =>
-                                item.is_free &&
-                                !item.unit_price_lkr.isZero(),
+                                item.is_free && !item.unit_price_lkr.isZero(),
                         )
                     ) {
                         throw new ConflictException(
@@ -152,9 +146,7 @@ export class CorporateBillingService {
                         },
                     });
                     if (changed.count !== 1) {
-                        throw new ConflictException(
-                            'Order changed; retry',
-                        );
+                        throw new ConflictException('Order changed; retry');
                     }
 
                     for (const item of handoff) {
@@ -172,9 +164,7 @@ export class CorporateBillingService {
                             },
                         });
                         if (checked.count !== 1) {
-                            throw new ConflictException(
-                                'Item changed; retry',
-                            );
+                            throw new ConflictException('Item changed; retry');
                         }
                     }
 
@@ -187,7 +177,11 @@ export class CorporateBillingService {
                             changed_by_staff_id: actor.id,
                         },
                     });
-                    await queueCustomerOrderNotification(tx, orderId, 'COLLECTED');
+                    await queueCustomerOrderNotification(
+                        tx,
+                        orderId,
+                        'COLLECTED',
+                    );
 
                     if (order.processing_staff_id) {
                         await tx.notification.create({
@@ -232,6 +226,257 @@ export class CorporateBillingService {
         }
     }
 
+    private async prepareInvoice(
+        tx: Prisma.TransactionClient,
+        actor: StaffPrincipal,
+        accountId: string,
+        input: IssueCorporateInvoiceInput,
+    ) {
+        await this.requireRole(tx, actor.id, 'ADMIN');
+
+        const account = await tx.corporate_account.findUnique({
+            where: { id: accountId },
+            select: {
+                id: true,
+                customer_id: true,
+                registered_email: true,
+                billing_cycle: true,
+                credit_days: true,
+                is_active: true,
+                customer: {
+                    select: {
+                        customer_type: true,
+                        is_active: true,
+                    },
+                },
+            },
+        });
+        if (
+            !account?.is_active ||
+            !account.customer.is_active ||
+            account.customer.customer_type !== 'CORPORATE'
+        ) {
+            throw new NotFoundException('Active corporate account not found');
+        }
+
+        const issuedAt = new Date();
+        const period = corporateBillingPeriod(
+            account.billing_cycle,
+            input.periodStart,
+            issuedAt,
+        );
+        const businessDate = colomboBusinessDate(issuedAt);
+
+        const dayEnd = await tx.day_end_close.findUnique({
+            where: { business_date: businessDate },
+            select: { status: true },
+        });
+        if (dayEnd?.status === 'CLOSED') {
+            throw new ConflictException('Business date is already closed');
+        }
+
+        const existing = await tx.invoice.findFirst({
+            where: {
+                customer_id: account.customer_id,
+                invoice_type: 'CORPORATE',
+                period_start: period.startDate,
+                period_end: period.endDate,
+            },
+            select: { id: true },
+        });
+        if (existing) {
+            throw new ConflictException(
+                'This corporate period was already invoiced',
+            );
+        }
+
+        const orders = await tx.laundry_order.findMany({
+            where: {
+                customer_id: account.customer_id,
+                is_internal: false,
+                guest_stay_id: null,
+                status: 'COLLECTED',
+                completed_at: {
+                    gte: period.startInstant,
+                    lt: period.endExclusiveInstant,
+                },
+                invoice_line: { none: {} },
+            },
+            select: {
+                id: true,
+                order_ref: true,
+                tier_surcharge_percent: true,
+                service_tier: {
+                    select: {
+                        name: true,
+                        turnaround_hours: true,
+                    },
+                },
+                order_item: {
+                    select: {
+                        id: true,
+                        item_type_id: true,
+                        service_type_id: true,
+                        item_type: {
+                            select: { name: true },
+                        },
+                        service_type: {
+                            select: { name: true },
+                        },
+                        verified_qty: true,
+                        handoff_qty: true,
+                        unit_price_lkr: true,
+                        is_free: true,
+                    },
+                },
+            },
+            orderBy: { completed_at: 'asc' },
+        });
+        if (orders.length === 0) {
+            throw new ConflictException(
+                'No uninvoiced completed orders in this period',
+            );
+        }
+
+        const tax = await tx.tax_rate.findFirst({
+            where: {
+                effective_from: { lte: issuedAt },
+            },
+            orderBy: { effective_from: 'desc' },
+            select: { id: true, percent: true },
+        });
+        if (!tax) {
+            throw new ConflictException(
+                'An effective Admin tax rate is required',
+            );
+        }
+
+        let subtotal = new Prisma.Decimal(0);
+        const orderApprovals: {
+            orderId: string;
+            approvedByStaffId: string;
+            approvedAt: Date;
+        }[] = [];
+        const invoiceLines: {
+            order_id: string;
+            order_item_id: string | null;
+            line_type: string;
+            description: string;
+            quantity: number;
+            unit_price_lkr: Prisma.Decimal;
+            source_amount_lkr: Prisma.Decimal;
+            amount_lkr: Prisma.Decimal;
+        }[] = [];
+
+        for (const order of orders) {
+            if (
+                order.order_item.length === 0 ||
+                order.order_item.some(
+                    (item) =>
+                        item.verified_qty === null ||
+                        item.handoff_qty !== item.verified_qty ||
+                        (item.is_free && !item.unit_price_lkr.isZero()),
+                )
+            ) {
+                throw new ConflictException(
+                    'A corporate handoff is incomplete',
+                );
+            }
+
+            // Zero tax here: tax is rounded once on the
+            // combined cycle invoice below.
+            const bill = calculateFinalInvoice(order, new Prisma.Decimal(0));
+            const withTax = calculateFinalInvoice(order, tax.percent);
+            const approval = await requireHighValueApproval(
+                tx,
+                order.id,
+                withTax.totalLkr,
+                tax.id,
+            );
+            if (approval) {
+                orderApprovals.push({
+                    orderId: order.id,
+                    approvedByStaffId: approval.approvedByStaffId,
+                    approvedAt: approval.approvedAt,
+                });
+            }
+            subtotal = subtotal.plus(bill.subtotalLkr);
+
+            for (const line of bill.lines) {
+                invoiceLines.push({
+                    order_id: order.id,
+                    order_item_id: line.orderItemId,
+                    line_type: line.lineType,
+                    description: line.description,
+                    quantity: line.quantity,
+                    unit_price_lkr: line.unitPriceLkr,
+                    source_amount_lkr: line.sourceAmountLkr,
+                    amount_lkr: line.amountLkr,
+                });
+            }
+        }
+
+        const taxLkr = subtotal
+            .times(tax.percent)
+            .div(100)
+            .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+        const totalLkr = subtotal.plus(taxLkr);
+        const dueAt = new Date(
+            issuedAt.getTime() + account.credit_days * 86_400_000,
+        );
+        if (Number.isNaN(dueAt.getTime())) {
+            throw new ConflictException('Invalid corporate credit period');
+        }
+
+        return {
+            account,
+            issuedAt,
+            period,
+            businessDate,
+            orders,
+            tax,
+            subtotal,
+            orderApprovals,
+            invoiceLines,
+            taxLkr,
+            totalLkr,
+            dueAt,
+        };
+    }
+
+    async previewInvoice(
+        actor: StaffPrincipal,
+        accountId: string,
+        input: IssueCorporateInvoiceInput,
+    ) {
+        return this.prisma.$transaction(
+            async (tx) => {
+                const plan = await this.prepareInvoice(
+                    tx,
+                    actor,
+                    accountId,
+                    input,
+                );
+                return {
+                    corporateAccountId: plan.account.id,
+                    periodStart: input.periodStart,
+                    periodEnd: plan.period.endDate.toISOString().slice(0, 10),
+                    orderCount: plan.orders.length,
+                    orders: plan.orders.map((order) => ({
+                        id: order.id,
+                        orderRef: order.order_ref,
+                    })),
+                    subtotalLkr: plan.subtotal.toFixed(2),
+                    taxLkr: plan.taxLkr.toFixed(2),
+                    totalLkr: plan.totalLkr.toFixed(2),
+                    taxRateId: plan.tax.id,
+                    dueAt: plan.dueAt,
+                };
+            },
+            { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+        );
+    }
+
     async issueInvoice(
         actor: StaffPrincipal,
         accountId: string,
@@ -240,222 +485,34 @@ export class CorporateBillingService {
         try {
             return await this.prisma.$transaction(
                 async (tx) => {
-                    await this.requireRole(tx, actor.id, 'ADMIN');
-
-                    const account =
-                        await tx.corporate_account.findUnique({
-                            where: { id: accountId },
-                            select: {
-                                id: true,
-                                customer_id: true,
-                                registered_email: true,
-                                billing_cycle: true,
-                                credit_days: true,
-                                is_active: true,
-                                customer: {
-                                    select: {
-                                        customer_type: true,
-                                        is_active: true,
-                                    },
-                                },
-                            },
-                        });
-                    if (
-                        !account?.is_active ||
-                        !account.customer.is_active ||
-                        account.customer.customer_type !== 'CORPORATE'
-                    ) {
-                        throw new NotFoundException(
-                            'Active corporate account not found',
-                        );
-                    }
-
-                    const issuedAt = new Date();
-                    const period = corporateBillingPeriod(
-                        account.billing_cycle,
-                        input.periodStart,
+                    const {
+                        account,
                         issuedAt,
-                    );
-                    const businessDate =
-                        colomboBusinessDate(issuedAt);
-
-                    const dayEnd = await tx.day_end_close.findUnique({
-                        where: { business_date: businessDate },
-                        select: { status: true },
-                    });
-                    if (dayEnd?.status === 'CLOSED') {
+                        period,
+                        businessDate,
+                        orders,
+                        tax,
+                        subtotal,
+                        orderApprovals,
+                        invoiceLines,
+                        taxLkr,
+                        totalLkr,
+                        dueAt,
+                    } = await this.prepareInvoice(tx, actor, accountId, input);
+                    if (
+                        input.expectedTotalLkr !== undefined &&
+                        (!totalLkr.eq(input.expectedTotalLkr) ||
+                            input.expectedTaxRateId !== tax.id ||
+                            !input.expectedOrderIds ||
+                            input.expectedOrderIds.length !== orders.length ||
+                            orders.some(
+                                (order) =>
+                                    !input.expectedOrderIds?.includes(order.id),
+                            ))
+                    )
                         throw new ConflictException(
-                            'Business date is already closed',
+                            'Invoice preview changed; review the current billing period again',
                         );
-                    }
-
-                    const existing = await tx.invoice.findFirst({
-                        where: {
-                            customer_id: account.customer_id,
-                            invoice_type: 'CORPORATE',
-                            period_start: period.startDate,
-                            period_end: period.endDate,
-                        },
-                        select: { id: true },
-                    });
-                    if (existing) {
-                        throw new ConflictException(
-                            'This corporate period was already invoiced',
-                        );
-                    }
-
-                    const orders = await tx.laundry_order.findMany({
-                        where: {
-                            customer_id: account.customer_id,
-                            is_internal: false,
-                            guest_stay_id: null,
-                            status: 'COLLECTED',
-                            completed_at: {
-                                gte: period.startInstant,
-                                lt: period.endExclusiveInstant,
-                            },
-                            invoice_line: { none: {} },
-                        },
-                        select: {
-                            id: true,
-                            tier_surcharge_percent: true,
-                            service_tier: {
-                                select: {
-                                    name: true,
-                                    turnaround_hours: true,
-                                },
-                            },
-                            order_item: {
-                                select: {
-                                    id: true,
-                                    item_type_id: true,
-                                    service_type_id: true,
-                                    item_type: {
-                                        select: { name: true },
-                                    },
-                                    service_type: {
-                                        select: { name: true },
-                                    },
-                                    verified_qty: true,
-                                    handoff_qty: true,
-                                    unit_price_lkr: true,
-                                    is_free: true,
-                                },
-                            },
-                        },
-                        orderBy: { completed_at: 'asc' },
-                    });
-                    if (orders.length === 0) {
-                        throw new ConflictException(
-                            'No uninvoiced completed orders in this period',
-                        );
-                    }
-
-                    const tax = await tx.tax_rate.findFirst({
-                        where: {
-                            effective_from: { lte: issuedAt },
-                        },
-                        orderBy: { effective_from: 'desc' },
-                        select: { id: true, percent: true },
-                    });
-                    if (!tax) {
-                        throw new ConflictException(
-                            'An effective Admin tax rate is required',
-                        );
-                    }
-
-                    let subtotal = new Prisma.Decimal(0);
-                    const orderApprovals: {
-                        orderId: string;
-                        approvedByStaffId: string;
-                        approvedAt: Date;
-                    }[] = [];
-                    const invoiceLines: {
-                        order_id: string;
-                        order_item_id: string | null;
-                        line_type: string;
-                        description: string;
-                        quantity: number;
-                        unit_price_lkr: Prisma.Decimal;
-                        source_amount_lkr: Prisma.Decimal;
-                        amount_lkr: Prisma.Decimal;
-                    }[] = [];
-
-                    for (const order of orders) {
-                        if (
-                            order.order_item.length === 0 ||
-                            order.order_item.some(
-                                (item) =>
-                                    item.verified_qty === null ||
-                                    item.handoff_qty !==
-                                    item.verified_qty ||
-                                    (item.is_free &&
-                                        !item.unit_price_lkr.isZero()),
-                            )
-                        ) {
-                            throw new ConflictException(
-                                'A corporate handoff is incomplete',
-                            );
-                        }
-
-                        // Zero tax here: tax is rounded once on the
-                        // combined cycle invoice below.
-                        const bill = calculateFinalInvoice(
-                            order,
-                            new Prisma.Decimal(0),
-                        );
-                        const withTax = calculateFinalInvoice(
-                            order,
-                            tax.percent,
-                        );
-                        const approval = await requireHighValueApproval(
-                            tx,
-                            order.id,
-                            withTax.totalLkr,
-                            tax.id,
-                        );
-                        if (approval) {
-                            orderApprovals.push({
-                                orderId: order.id,
-                                approvedByStaffId:
-                                    approval.approvedByStaffId,
-                                approvedAt: approval.approvedAt,
-                            });
-                        }
-                        subtotal = subtotal.plus(bill.subtotalLkr);
-
-                        for (const line of bill.lines) {
-                            invoiceLines.push({
-                                order_id: order.id,
-                                order_item_id: line.orderItemId,
-                                line_type: line.lineType,
-                                description: line.description,
-                                quantity: line.quantity,
-                                unit_price_lkr: line.unitPriceLkr,
-                                source_amount_lkr:
-                                    line.sourceAmountLkr,
-                                amount_lkr: line.amountLkr,
-                            });
-                        }
-                    }
-
-                    const taxLkr = subtotal
-                        .times(tax.percent)
-                        .div(100)
-                        .toDecimalPlaces(
-                            2,
-                            Prisma.Decimal.ROUND_HALF_UP,
-                        );
-                    const totalLkr = subtotal.plus(taxLkr);
-                    const dueAt = new Date(
-                        issuedAt.getTime() +
-                        account.credit_days * 86_400_000,
-                    );
-                    if (Number.isNaN(dueAt.getTime())) {
-                        throw new ConflictException(
-                            'Invalid corporate credit period',
-                        );
-                    }
 
                     const invoice = await tx.invoice.create({
                         data: {
@@ -530,32 +587,23 @@ export class CorporateBillingService {
                             action: 'ISSUE_CORPORATE_CYCLE_INVOICE',
                             details: {
                                 corporateAccountId: account.id,
-                                periodStart:
-                                    input.periodStart,
-                                periodEnd:
-                                    period.endDate
-                                        .toISOString()
-                                        .slice(0, 10),
-                                orderIds: orders.map(
-                                    (order) => order.id,
-                                ),
+                                periodStart: input.periodStart,
+                                periodEnd: period.endDate
+                                    .toISOString()
+                                    .slice(0, 10),
+                                orderIds: orders.map((order) => order.id),
                                 approvedByStaffIds: Array.from(
                                     new Set(
                                         orderApprovals.map(
-                                            (entry) =>
-                                                entry.approvedByStaffId,
+                                            (entry) => entry.approvedByStaffId,
                                         ),
                                     ),
                                 ),
-                                orderApprovals: orderApprovals.map(
-                                    (entry) => ({
-                                        orderId: entry.orderId,
-                                        approvedByStaffId:
-                                            entry.approvedByStaffId,
-                                        approvedAt:
-                                            entry.approvedAt.toISOString(),
-                                    }),
-                                ),
+                                orderApprovals: orderApprovals.map((entry) => ({
+                                    orderId: entry.orderId,
+                                    approvedByStaffId: entry.approvedByStaffId,
+                                    approvedAt: entry.approvedAt.toISOString(),
+                                })),
                                 taxRateId: tax.id,
                             },
                         },
@@ -567,9 +615,7 @@ export class CorporateBillingService {
                         corporateAccountId: account.id,
                         orderCount: orders.length,
                         periodStart: input.periodStart,
-                        periodEnd: period.endDate
-                            .toISOString()
-                            .slice(0, 10),
+                        periodEnd: period.endDate.toISOString().slice(0, 10),
                         dueAt,
                         subtotalLkr: subtotal.toFixed(2),
                         taxLkr: taxLkr.toFixed(2),

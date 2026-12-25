@@ -9,7 +9,7 @@ import {
 
 import type { ReactNode } from 'react'
 
-import { ApiError, apiRequest } from '../api/client'
+import { ApiError, apiRequest, type ApiRequestOptions } from '../api/client'
 
 import type {
     LoginResponse,
@@ -37,9 +37,10 @@ interface AuthContextValue {
     ) => Promise<void>
     signOut: () => void
     retry: () => void
+    refreshProfile: () => Promise<void>
     request: <T>(
         path: string,
-        options?: RequestInit,
+        options?: Omit<ApiRequestOptions, 'accessToken'>,
     ) => Promise<T>
 }
 
@@ -264,7 +265,7 @@ export function AuthProvider({
     const request = useCallback(
         async <T,>(
             path: string,
-            options: RequestInit = {},
+            options: Omit<ApiRequestOptions, 'accessToken'> = {},
         ): Promise<T> => {
             const session = activeSession.current
 
@@ -296,6 +297,16 @@ export function AuthProvider({
         [state.status, endSession],
     )
 
+    const refreshProfile = useCallback(async () => {
+        const session = activeSession.current
+        if (!session) return
+        const user = await request<StaffProfile>('/staff/me')
+        if (activeSession.current?.accessToken === session.accessToken) {
+            setState(current => current.status === 'signed-in' &&
+                current.session.accessToken === session.accessToken ? { ...current, user } : current)
+        }
+    }, [request])
+
     function retry() {
         setState((current) =>
             current.status === 'unavailable'
@@ -314,6 +325,7 @@ export function AuthProvider({
                 signIn,
                 signOut: () => endSession(),
                 retry,
+                refreshProfile,
                 request,
             }}
         >

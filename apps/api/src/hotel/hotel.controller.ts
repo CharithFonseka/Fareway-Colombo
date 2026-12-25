@@ -6,6 +6,7 @@ import {
     ParseUUIDPipe,
     Patch,
     Post,
+    Query,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
@@ -16,6 +17,8 @@ import {
     assignRoomBoySchema,
     createRoomSchema,
     createStaySchema,
+    guestLookupSchema,
+    type GuestLookupInput,
     duplicateOverrideSchema,
     type DuplicateOverrideInput,
     type AssignRoomBoyInput,
@@ -56,6 +59,18 @@ export class HotelController {
     @Can(StaffPolicy, 'admin')
     activeStays(@CurrentUser() actor: StaffPrincipal) {
         return this.hotel.listActiveStays(actor);
+    }
+
+    @Get('guests')
+    @Can(StaffPolicy, 'admin')
+    guests(@CurrentUser() actor: StaffPrincipal, @Query({ schema: guestLookupSchema }) query: GuestLookupInput) {
+        return this.hotel.lookupGuests(actor, query.search);
+    }
+
+    @Get('qr/directory')
+    @Can(StaffPolicy, 'admin')
+    qrDirectory(@CurrentUser() actor: StaffPrincipal) {
+        return this.hotel.qrDirectory(actor);
     }
 
     @Post('stays')

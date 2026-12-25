@@ -12,6 +12,7 @@ const line = z.strictObject({
 export const submitGuestOrderSchema = z.strictObject({
     qrToken,
     serviceTierId: z.uuid(),
+    handlingNote: z.string().trim().min(1).max(300).optional(),
     items: z.array(line).min(1).superRefine((items, context) => {
         const seen = new Set<string>();
         items.forEach((item, index) => {

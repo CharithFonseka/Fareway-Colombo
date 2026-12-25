@@ -8,6 +8,7 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Put,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
@@ -18,6 +19,8 @@ import {
   updateStaffSchema,
   type UpdateStaffInput,
   grantPermissionSchema,
+  replacePermissionsSchema,
+  type ReplacePermissionsInput,
   permissionCodeSchema,
   type CreateStaffInput,
   type GrantPermissionInput,
@@ -58,6 +61,16 @@ export class StaffController {
     @Body({ schema: grantPermissionSchema }) input: GrantPermissionInput,
   ) {
     return this.staff.grant(actor, staffId, input.permissionCode);
+  }
+
+  @Put(':staffId/permissions')
+  @Can(StaffPolicy, 'admin')
+  replacePermissions(
+    @CurrentUser() actor: StaffPrincipal,
+    @Param('staffId', ParseUUIDPipe) staffId: string,
+    @Body({ schema: replacePermissionsSchema }) input: ReplacePermissionsInput,
+  ) {
+    return this.staff.replacePermissions(actor, staffId, input);
   }
 
   @Delete(':staffId/permissions/:code')

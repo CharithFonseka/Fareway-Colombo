@@ -5,10 +5,12 @@ import {
     Param,
     ParseUUIDPipe,
     Post,
+    Query,
 } from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
 import { StaffPolicy } from '../auth/staff.policy.js';
+import { searchSchema, type SearchInput } from '../workspace/workspace.schemas.js';
 import type { StaffPrincipal } from '../auth/staff.types.js';
 import { DayEndService } from './day-end.service.js';
 import {
@@ -21,6 +23,12 @@ import {
 @Controller('staff/billing/day-end')
 export class DayEndController {
     constructor(private readonly dayEnd: DayEndService) { }
+
+    @Get()
+    @Can(StaffPolicy, 'admin')
+    list(@CurrentUser() actor: StaffPrincipal, @Query({ schema: searchSchema }) q: SearchInput) {
+        return this.dayEnd.listDays(actor, q.offset, q.limit);
+    }
 
     @Post()
     @Can(StaffPolicy, 'admin')

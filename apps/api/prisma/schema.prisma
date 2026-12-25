@@ -252,6 +252,7 @@ model laundry_order {
   guest_stay_id                                                       String?              @unique(map: "one_unresolved_guest_request", where: raw("((guest_stay_id IS NOT NULL) AND (status = ANY (ARRAY['REQUESTED'::text, 'RECEIVED'::text, 'PROCESSING'::text, 'READY'::text])) AND (duplicate_override_by_staff_id IS NULL))")) @db.Uuid
   qr_code_id                                                          String?              @db.Uuid
   service_tier_id                                                     String               @db.Uuid
+  handling_note String? @db.VarChar(300)
   submitted_by_staff_id                                               String?              @db.Uuid
   intake_staff_id                                                     String?              @db.Uuid
   processing_staff_id                                                 String?              @db.Uuid

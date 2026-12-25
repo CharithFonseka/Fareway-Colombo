@@ -1,4 +1,3 @@
-import { Link } from 'react-router-dom'
 import { Card } from '../components/Card'
 
 export function HomePage() {
@@ -6,44 +5,26 @@ export function HomePage() {
         <>
             <section className="welcome-section">
                 <h1>Fareway Laundry Services</h1>
-                <p>Select your laundry service to get started.</p>
+                <p>Scan your room or laundry counter QR code to start an order.</p>
             </section>
 
             <div className="service-grid">
                 <Card title="Hotel Guests">
                     <p>
-                        Request laundry services during your hotel stay.
+                        Scan the QR code in your room to place an order. Reopen it and enter your stay code to view your laundry.
                     </p>
-                    <Link
-                        to="/guest/order"
-                        className="button button--primary"
-                    >
-                        Guest Laundry
-                    </Link>
                 </Card>
 
                 <Card title="Walk-in Customers">
                     <p>
-                        Submit laundry orders and track their progress.
+                        Scan the laundry counter QR code and choose Walk-in laundry. Open the tracking link from your order confirmation to check progress.
                     </p>
-                    <Link
-                        to="/walk-in/order"
-                        className="button button--primary"
-                    >
-                        Walk-in Laundry
-                    </Link>
                 </Card>
 
                 <Card title="Corporate Clients">
                     <p>
-                        Access laundry services for your organisation.
+                        Scan the laundry counter QR code and choose Corporate laundry. Open the invoice link sent to your registered company email.
                     </p>
-                    <Link
-                        to="/corporate/order"
-                        className="button button--primary"
-                    >
-                        Corporate Laundry
-                    </Link>
                 </Card>
             </div>
         </>

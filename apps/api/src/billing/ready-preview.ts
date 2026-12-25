@@ -72,3 +72,10 @@ export async function readReadyEstimate(db: Prisma.TransactionClient, order: Rea
     const amount = subtotal.times(tax.percent).div(100).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
     return { ...preview, taxCalculated: true, taxRateId: tax.id, taxPercent: tax.percent.toFixed(2), estimatedTaxLkr: amount.toFixed(2), estimatedTotalLkr: subtotal.plus(amount).toFixed(2) };
 }
+
+export async function readCustomerOrderEstimate(db:Prisma.TransactionClient,order:Omit<ReadyPriceOrder,'order_item'>&{status:string;order_item:(ReadyPriceItem&{declared_qty:number})[]}) {
+    if(!['REQUESTED','RECEIVED','PROCESSING','READY'].includes(order.status))return undefined;
+    const items=order.order_item.map(item=>({...item,verified_qty:item.verified_qty??item.declared_qty}));
+    if(!items.some(item=>item.verified_qty>0))return undefined;
+    return {...await readReadyEstimate(db,{...order,order_item:items}),quantityBasis:order.status==='REQUESTED'?'DECLARED':'VERIFIED'};
+}

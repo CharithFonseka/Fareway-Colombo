@@ -33,6 +33,7 @@ function makeInvoice(overrides?: {
         period_end: new Date('2026-11-30T00:00:00.000Z'),
         subtotal_lkr: new Prisma.Decimal('1000.00'),
         tax_lkr: new Prisma.Decimal('100.00'),
+        tax_percent: new Prisma.Decimal('10.00'),
         total_lkr: new Prisma.Decimal(overrides?.totalLkr ?? '1100.00'),
         customer: {
             name: 'Acme Holdings',

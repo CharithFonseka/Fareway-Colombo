@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BadRequestException, ServiceUnavailableException } from '@nestjs/common';
 import { GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { MAX_PHOTO_SIZE, PhotoStorageService } from './photo-storage.service.js';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 
 const orderId = '11111111-1111-4111-8111-111111111111';
 const itemId = '22222222-2222-4222-8222-222222222222';
@@ -31,6 +34,7 @@ describe('private photo storage', () => {
         vi.stubEnv('LAUNDRY_PHOTO_ENDPOINT', '');
         vi.stubEnv('LAUNDRY_PHOTO_ACCESS_KEY_ID', '');
         vi.stubEnv('LAUNDRY_PHOTO_SECRET_ACCESS_KEY', '');
+        vi.stubEnv('LAUNDRY_PHOTO_LOCAL_DIR','');
         service = new PhotoStorageService();
     });
 
@@ -94,5 +98,25 @@ describe('private photo storage', () => {
         const result = await service.download(orderId, itemId, key);
         expect(send.mock.calls[0][0]).toBeInstanceOf(GetObjectCommand);
         expect(result).toEqual({ buffer: jpeg, contentType: 'image/jpeg' });
+    });
+
+    it('persists private local development evidence and blocks production use',async()=>{
+        const root=await mkdtemp(join(tmpdir(),'fareway-photo-test-'));
+        try {
+            vi.stubEnv('LAUNDRY_PHOTO_BUCKET','');
+            vi.stubEnv('LAUNDRY_PHOTO_LOCAL_DIR',root);
+            vi.stubEnv('NODE_ENV','development');
+            const send=spyOnPhotoSend();
+            const uploaded=await service.upload(orderId,itemId,jpeg);
+            await expect(service.assertUploaded(orderId,itemId,uploaded.photoObjectKey)).resolves.toBeUndefined();
+            await expect(service.download(orderId,itemId,uploaded.photoObjectKey)).resolves.toEqual({buffer:jpeg,contentType:'image/jpeg'});
+            await expect(service.assertUploaded(orderId,itemId,key)).rejects.toBeInstanceOf(BadRequestException);
+            await expect(service.download(orderId,'22222222-2222-4222-8222-222222222223',uploaded.photoObjectKey)).rejects.toBeInstanceOf(BadRequestException);
+            vi.stubEnv('NODE_ENV','production');
+            await expect(service.download(orderId,itemId,uploaded.photoObjectKey)).rejects.toBeInstanceOf(ServiceUnavailableException);
+            expect(send).not.toHaveBeenCalled();
+        } finally {
+            if(resolve(root).startsWith(resolve(tmpdir())+sep)) await rm(root,{recursive:true,force:true});
+        }
     });
 });

@@ -11,6 +11,7 @@ export const submitWalkInOrderSchema = z.strictObject({
     name: z.string().trim().min(1).max(120),
     mobile: z.string().trim().min(8).max(30),
     serviceTierId: z.uuid(),
+    handlingNote: z.string().trim().min(1).max(300).optional(),
     items: z.array(lineSchema).min(1).max(100).superRefine((items, context) => {
         const seen = new Set<string>();
 

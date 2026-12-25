@@ -10,7 +10,7 @@ import {
 import { Prisma } from '../generated/prisma/client.js';
 import { PrismaService } from '../database/prisma.service.js';
 import { hashQrToken } from '../hotel/access-tokens.js';
-import { readReadyEstimate } from '../billing/ready-preview.js';
+import { readCustomerOrderEstimate } from '../billing/ready-preview.js';
 import { createWalkInTracking } from '../notifications/tracking-link.js';
 import { queueCustomerOrderNotification } from '../notifications/order-notification.js';
 import type {
@@ -206,6 +206,7 @@ export class WalkInOrdersService {
                             customer_id: customer.id,
                             qr_code_id: qr.id,
                             service_tier_id: tier.id,
+                            ...(input.handlingNote ? { handling_note: input.handlingNote } : {}),
                             source: 'QR',
                             is_internal: false,
                             status: 'REQUESTED',
@@ -286,6 +287,7 @@ export class WalkInOrdersService {
             select: {
                 id: true,
                 order_ref: true,
+                handling_note: true,
                 source: true,
                 is_internal: true,
                 guest_stay_id: true,
@@ -329,23 +331,30 @@ export class WalkInOrdersService {
             throw new UnauthorizedException('Invalid tracking token');
         }
 
+        const invoice=order.status==='COLLECTED'?await this.prisma.invoice.findFirst({where:{invoice_type:'WALK_IN',invoice_line:{some:{order_id:order.id}}},select:{invoice_no:true,status:true,total_lkr:true,tax_lkr:true,invoice_adjustment:{select:{signed_amount_lkr:true}},payment:{where:{status:'SETTLED'},select:{amount_lkr:true}}}}):null;
+        const payable=invoice?.invoice_adjustment.reduce((sum,row)=>sum.plus(row.signed_amount_lkr),invoice.total_lkr);
+        const paid=invoice?.payment.reduce((sum,row)=>sum.plus(row.amount_lkr),new Prisma.Decimal(0));
+
         return {
             orderId: order.id,
             orderRef: order.order_ref,
+            handlingNote: order.handling_note,
             status: order.status,
             submittedAt: order.submitted_at,
             receivedAt: order.received_at,
             dueAt: order.due_at,
             completedAt: order.completed_at,
+            serviceTier: order.service_tier,
             items: order.order_item.map((item) => ({
                 item_type_id: item.item_type_id,
                 service_type_id: item.service_type_id,
+                item_type: item.item_type,
+                service_type: item.service_type,
                 declared_qty: item.declared_qty,
                 verified_qty: item.verified_qty,
             })),
-            ...(order.status === 'READY'
-                ? { pricePreview: await readReadyEstimate(this.prisma, order) }
-                : {}),
+            ...(order.status==='READY'?{pricePreview:await readCustomerOrderEstimate(this.prisma,order)}:['REQUESTED','RECEIVED','PROCESSING'].includes(order.status)?{orderEstimate:await readCustomerOrderEstimate(this.prisma,order)}:{}),
+            ...(invoice&&payable&&paid?{receipt:{...invoice,payableLkr:payable.toFixed(2),paidLkr:paid.toFixed(2),outstandingLkr:payable.minus(paid).toFixed(2)}}:{}),
         };
     }
 
