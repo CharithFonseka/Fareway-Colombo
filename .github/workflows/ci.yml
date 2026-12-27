@@ -53,4 +53,6 @@ jobs:
       - run: pnpm --filter api run build
       - run: pnpm --filter web run lint
       - run: pnpm --filter web run build
-      - run: pnpm --filter mobile exec tsc --noEmit
+      - run: pnpm --filter mobile run lint
+      - run: pnpm --filter mobile run typecheck
+      - run: pnpm --filter mobile run test
